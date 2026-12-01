@@ -697,7 +697,7 @@ describe("MovieHub frontend workflows", () => {
     expect(screen.getByText("IMDb · 4,200 票")).toBeInTheDocument();
     expect(screen.queryByText(/TMDB 目录评分/)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "IMDb ↗" })).toHaveAttribute("href", "https://www.imdb.com/title/tt1234567/");
-    expect(screen.getByRole("link", { name: "TMDB ↗" })).toHaveAttribute("href", "https://www.themoviedb.org/movie/900");
+    expect(screen.queryByRole("link", { name: "TMDB ↗" })).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalled();
   });
 

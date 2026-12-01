@@ -1238,7 +1238,6 @@ function ExternalMoviePage({ config }: { config: PublicConfig }) {
             <button className="primary-button" onClick={() => openXiaoyaSearch(config.xiaoyaSearchUrlTemplate, movie.title)} disabled={!config.xiaoyaSearchUrlTemplate}>在小雅中搜索 <span>↗</span></button>
             <button className={"secondary-button " + (isFavorite ? "is-saved" : "")} onClick={() => void toggleFavorite()}>{isFavorite ? "♥ 已收藏" : "♡ 加入收藏"}</button>
             {(movie.imdb_id ?? movie.external_ids.imdb_id) && <a className="secondary-button" href={"https://www.imdb.com/title/" + (movie.imdb_id ?? movie.external_ids.imdb_id) + "/"} target="_blank" rel="noreferrer">IMDb ↗</a>}
-            <a className="secondary-button" href={"https://www.themoviedb.org/" + movie.media_type + "/" + movie.provider_id} target="_blank" rel="noreferrer">TMDB ↗</a>
           </div>
           {favoriteError && <div className="inline-error">{favoriteError} · <Link to="/favorites">前往收藏页连接 API Key</Link></div>}
           {movie.overview && <section className="detail-section"><h3>剧情简介</h3><p>{movie.overview}</p></section>}

@@ -70,6 +70,16 @@ def _as_bool(value: str) -> int:
     return 1 if str(value).strip().lower() in {"1", "true", "yes"} else 0
 
 
+def _has_documentary_genre(value: str) -> bool:
+    try:
+        parsed = json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        parsed = re.split(r"[,;|]", value or "")
+    if not isinstance(parsed, list):
+        parsed = [parsed]
+    return any(str(item).strip().casefold() == "documentary" for item in parsed)
+
+
 def _init_schema(connection: sqlite3.Connection) -> None:
     connection.executescript(
         """
@@ -122,6 +132,8 @@ def _validate_row(row: dict[str, str], slug: str) -> dict[str, Any]:
     required_genre = CHARTS[slug]["genre_id"]
     if required_genre not in genre_ids:
         raise ValueError(f"TMDB genre {required_genre} missing for {imdb_id}")
+    if 99 in genre_ids or _has_documentary_genre(row.get("imdb_genres", "")):
+        raise ValueError(f"Documentary title rejected: {imdb_id}")
     tmdb_id = int(row["tmdb_id"])
     if tmdb_id <= 0:
         raise ValueError(f"Invalid TMDB ID for {imdb_id}")
@@ -273,7 +285,7 @@ def get_page(slug: str, page: int = 1, year: int | None = None, page_size: int =
         })
     ranked.sort(key=lambda item: (
         -item["imdb_rating"], -item["imdb_rating_count"],
-        (item["title"] or "").casefold(),
+        next(str(row["imdb_title"]).casefold() for row in rows if row["imdb_id"] == item["imdb_id"]),
     ))
     for index, item in enumerate(ranked, start=1):
         item["rank"] = index

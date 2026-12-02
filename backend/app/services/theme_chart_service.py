@@ -283,9 +283,10 @@ def get_page(slug: str, page: int = 1, year: int | None = None, page_size: int =
             "rank": 0,
             "is_adult": bool(row["is_adult"]),
         })
+    imdb_titles = {str(row["imdb_id"]): str(row["imdb_title"]).casefold() for row in rows}
     ranked.sort(key=lambda item: (
         -item["imdb_rating"], -item["imdb_rating_count"],
-        next(str(row["imdb_title"]).casefold() for row in rows if row["imdb_id"] == item["imdb_id"]),
+        imdb_titles.get(item["imdb_id"], item["title"].casefold()),
     ))
     for index, item in enumerate(ranked, start=1):
         item["rank"] = index

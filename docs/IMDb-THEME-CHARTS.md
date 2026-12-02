@@ -65,8 +65,6 @@ For an existing NAS configuration, preserve the daily settings and add these mon
   "theme_charts_enabled": true,
   "theme_charts_run_day": 1,
   "theme_charts_run_at": "02:00",
-  "theme_charts_max_pages": 20,
-  "theme_charts_min_tmdb_votes": 1000,
   "theme_charts_refresh_basics": true
 }
 ```

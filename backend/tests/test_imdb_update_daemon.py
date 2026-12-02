@@ -323,3 +323,49 @@ def test_unchanged_snapshot_without_http_validators_refreshes_changed_catalogue(
     assert calls == [("local", False)]
     saved_state = json.loads((tmp_path / "state.json").read_text())
     assert saved_state["local_catalogue_fingerprint"] == "catalogue-v2"
+
+
+def test_monthly_theme_candidate_schedule_defaults_are_safe(tmp_path, monkeypatch):
+    config_path = tmp_path / "imdb-update.json"
+    monkeypatch.setattr(updater, "CONFIG_PATH", config_path)
+    config = updater.load_config()
+    assert config["theme_charts_enabled"] is False
+    assert config["theme_charts_run_day"] == 1
+    assert config["theme_charts_run_at"] == "03:00"
+    assert config["theme_charts_max_pages"] == 20
+
+
+def test_monthly_theme_candidate_runner_only_generates_review_artifacts(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater.settings, "data_dir", tmp_path)
+    monkeypatch.setattr(updater.settings, "tmdb_api_read_token", "test-token")
+    monkeypatch.setattr(updater, "index_database_path", lambda: tmp_path / "imdb-ratings.sqlite3")
+    monkeypatch.setattr(updater, "write_state", lambda state: None)
+    calls = []
+
+    def fake_build(output_dir, snapshot_date, **kwargs):
+        calls.append((output_dir, snapshot_date, kwargs))
+        return {"approved": False, "quality": {}}
+
+    monkeypatch.setattr(updater, "build_candidates", fake_build)
+    state = {}
+    result = updater.run_theme_chart_candidates(
+        {"theme_charts_max_pages": 12, "theme_charts_min_tmdb_votes": 1500},
+        state,
+        date(2027, 1, 1),
+    )
+
+    assert result["approved"] is False
+    assert len(calls) == 1
+    assert calls[0][0] == tmp_path / "discovery" / "theme-chart-candidates" / "2027-01-01"
+    assert calls[0][1] == "2027-01-01"
+    assert calls[0][2]["max_pages"] == 12
+    assert state["last_theme_candidate_month"] == "2027-01"
+    assert state["last_theme_candidate_date"] == "2027-01-01"
+
+
+def test_theme_candidate_config_rejects_invalid_day(tmp_path, monkeypatch):
+    config_path = tmp_path / "imdb-update.json"
+    config_path.write_text(json.dumps({"theme_charts_run_day": 31}), encoding="utf-8")
+    monkeypatch.setattr(updater, "CONFIG_PATH", config_path)
+    with pytest.raises(ValueError, match="theme_charts_run_day"):
+        updater.load_config()

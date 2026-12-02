@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import gzip
 import json
 import os
@@ -224,6 +225,15 @@ def build_candidates(
             "missing_external_ids": len(no_external),
         }
 
+    tmdb_to_imdb: dict[int, list[str]] = {}
+    for imdb_id, (tmdb_id, _) in all_candidates.items():
+        tmdb_to_imdb.setdefault(tmdb_id, []).append(imdb_id)
+    conflicting_tmdb_ids = {
+        tmdb_id for tmdb_id, imdb_ids in tmdb_to_imdb.items() if len(imdb_ids) > 1
+    }
+    conflicts.update(
+        imdb_id for tmdb_id in conflicting_tmdb_ids for imdb_id in tmdb_to_imdb[tmdb_id]
+    )
     all_candidates = {key: value for key, value in all_candidates.items() if key not in conflicts}
     wanted = set(all_candidates)
     basics = _load_basics(basics_path, wanted)
@@ -276,12 +286,27 @@ def build_candidates(
         filename = "horror.csv" if slug == "horror" else "thriller.csv"
         previous_ids = _read_previous(previous_dir, filename)
         current_ids = {row["imdb_id"] for row in rows}
+        prior_count = len(previous_ids) if previous_dir else None
+        warnings = []
+        if len(rows) < 20:
+            warnings.append("candidate_count_below_20")
+        if len(rows) > 2000:
+            warnings.append("candidate_count_above_2000")
+        if prior_count and abs(len(rows) - prior_count) / prior_count > 0.5:
+            warnings.append("candidate_count_changed_by_more_than_50_percent")
+        resolved_count = quality[slug]["resolved_imdb_ids"]
+        if quality[slug]["tmdb_discover_candidates"] and resolved_count / quality[slug]["tmdb_discover_candidates"] < 0.4:
+            warnings.append("imdb_mapping_coverage_below_40_percent")
+        tmdb_ids = [row["tmdb_id"] for row in rows]
+        duplicate_tmdb_ids = len(tmdb_ids) - len(set(tmdb_ids))
         quality[slug].update({
             "eligible_candidates": len(rows),
             "rejected": rejected,
-            "duplicates": len(current_ids) - len(rows),
+            "duplicate_imdb_ids": len(rows) - len(current_ids),
+            "duplicate_tmdb_ids": duplicate_tmdb_ids,
             "added_since_previous": len(current_ids - previous_ids) if previous_dir else None,
             "removed_since_previous": len(previous_ids - current_ids) if previous_dir else None,
+            "warnings": warnings,
         })
 
     if not charts["horror"] or not charts["thriller"]:
@@ -313,6 +338,11 @@ def build_candidates(
             "quality": quality,
             "cross_chart_overlap": len({r["imdb_id"] for r in charts["horror"]} & {r["imdb_id"] for r in charts["thriller"]}),
             "conflicting_tmdb_mappings_excluded": len(conflicts),
+            "conflicting_tmdb_ids_excluded": len(conflicting_tmdb_ids),
+            "artifacts_sha256": {
+                "horror.csv": hashlib.sha256((staging / "horror.csv").read_bytes()).hexdigest(),
+                "thriller.csv": hashlib.sha256((staging / "thriller.csv").read_bytes()).hexdigest(),
+            },
             "approved": False,
         }
         (staging / "review-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -335,6 +365,8 @@ def build_candidates(
         lines.extend([
             f"- Cross-chart overlap: {report['cross_chart_overlap']}",
             f"- Conflicting IMDb→TMDB mappings excluded: {report['conflicting_tmdb_mappings_excluded']}",
+            f"- Conflicting TMDB IDs excluded: {report['conflicting_tmdb_ids_excluded']}",
+            f"- Quality warnings: {json.dumps({k: v['warnings'] for k, v in quality.items()}, ensure_ascii=False)}",
             "- Approval: required; generation never imports or overwrites a live snapshot.",
         ])
         (staging / "DIFF.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -67,8 +67,19 @@ def _tmdb_get(path: str, params: dict[str, Any], token: str) -> dict[str, Any]:
     raise RuntimeError(f"TMDB request exhausted retries for {path}")
 
 
-def _download_basics(cache_path: Path) -> Path:
-    if cache_path.is_file() and cache_path.stat().st_size > 1024:
+def _validate_basics_download(path: Path) -> None:
+    """Validate the official TSV schema and the complete gzip stream."""
+    with gzip.open(path, "rb") as source:
+        header = source.readline().decode("utf-8").rstrip("\\r\\n").split("\\t")
+        required = {"tconst", "titleType", "primaryTitle", "startYear", "isAdult", "genres"}
+        if not required.issubset(header):
+            raise ValueError("Downloaded IMDb title.basics dataset is missing required columns")
+        while source.read(4 * 1024 * 1024):
+            pass
+
+
+def _download_basics(cache_path: Path, *, refresh: bool = False) -> Path:
+    if not refresh and cache_path.is_file() and cache_path.stat().st_size > 1024:
         return cache_path
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     partial = cache_path.with_suffix(cache_path.suffix + ".part")
@@ -76,10 +87,10 @@ def _download_basics(cache_path: Path) -> Path:
     try:
         with urllib.request.urlopen(request, timeout=180) as response, partial.open("wb") as output:
             shutil.copyfileobj(response, output, length=1024 * 1024)
-        # Force a complete gzip read before publishing the downloaded source.
-        with gzip.open(partial, "rb") as source:
-            while source.read(4 * 1024 * 1024):
-                pass
+        if partial.stat().st_size <= 1024:
+            raise ValueError("Downloaded IMDb title.basics dataset is unexpectedly small")
+        # Validate the schema and full gzip/CRC before replacing a known-good cache.
+        _validate_basics_download(partial)
         os.replace(partial, cache_path)
     except Exception:
         partial.unlink(missing_ok=True)
@@ -201,13 +212,14 @@ def build_candidates(
     min_rating: float = 7.0,
     min_imdb_votes: int = 25000,
     previous_dir: Path | None = None,
+    refresh_basics: bool = False,
 ) -> dict[str, Any]:
     if max_pages < 1 or max_pages > 500:
         raise ValueError("max_pages must be between 1 and 500")
     date.fromisoformat(snapshot_date)
     output_dir.mkdir(parents=True, exist_ok=True)
     source_cache = output_dir.parent / ".source-cache"
-    basics_path = basics_path or _download_basics(source_cache / "title.basics.tsv.gz")
+    basics_path = basics_path or _download_basics(source_cache / "title.basics.tsv.gz", refresh=refresh_basics)
 
     charts: dict[str, list[dict[str, Any]]] = {}
     quality: dict[str, Any] = {}
@@ -414,7 +426,7 @@ def main() -> int:
     parser.add_argument("--min-tmdb-votes", type=int, default=1000)
     parser.add_argument("--min-rating", type=float, default=7.0)
     parser.add_argument("--min-imdb-votes", type=int, default=25000)
-    parser.add_argument("--previous-dir", type=Path)
+    parser.add_argument("--previous-dir", type=Path)\n    parser.add_argument("--refresh-basics", action="store_true", help="Refresh the official IMDb title.basics dataset before generating candidates")
     args = parser.parse_args()
     token = settings.tmdb_api_read_token
     if not token:
@@ -424,7 +436,7 @@ def main() -> int:
         ratings_index=args.ratings_index, basics_path=args.basics,
         max_pages=args.max_pages, min_tmdb_votes=args.min_tmdb_votes,
         min_rating=args.min_rating, min_imdb_votes=args.min_imdb_votes,
-        previous_dir=args.previous_dir,
+        previous_dir=args.previous_dir, refresh_basics=args.refresh_basics,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     print("Candidate files are NOT approved and were NOT imported.")

@@ -90,6 +90,10 @@ if git merge-file -p conflict-local conflict-base conflict-upstream >/dev/null 2
   exit 1
 fi
 
+# Discard only the synthetic local override before switching to the divergent
+# history fixture; the merge result has already been asserted above.
+git checkout -- docker-compose.yml
+
 # A genuinely divergent local commit must still be rejected by the ancestry guard.
 git checkout -qb divergent "$BASE"
 printf 'local divergent change\n' > divergent.txt

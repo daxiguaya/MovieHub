@@ -19,6 +19,7 @@ import type {
   ChartCompareResponse,
   DiscoveryDetail,
   DiscoveryItem,
+  ThemeChartItem,
   ExternalFavorite,
   ChartMovie,
   Favorite,
@@ -239,39 +240,17 @@ function HomePage() {
 const DISCOVERY_LISTS: Record<string, {
   title: string;
   description: string;
-  genre: string;
-  minVotes: number;
-  maxVotes?: number;
-  minRating: number;
+  genreId: number;
 }> = {
   "horror-high": {
     title: "恐怖片高分榜",
-    description: "投票量充足、口碑稳定的恐怖电影",
-    genre: "27",    minVotes: 500,
-    minRating: 7
-  },
-  "horror-gems": {
-    title: "恐怖片冷门佳作",
-    description: "投票量适中、评分优秀的恐怖片遗珠",
-    genre: "27",
-    minVotes: 50,
-    maxVotes: 5000,
-    minRating: 6.5
+    description: "IMDb 评分不低于 7.0、投票数不少于 25,000 的恐怖电影",
+    genreId: 27
   },
   "thriller-high": {
     title: "惊悚片高分榜",
-    description: "投票量充足、口碑稳定的惊悚电影",
-    genre: "53",
-    minVotes: 500,
-    minRating: 7
-  },
-  "thriller-gems": {
-    title: "惊悚片冷门佳作",
-    description: "投票量适中、评分优秀的惊悚片遗珠",
-    genre: "53",
-    minVotes: 50,
-    maxVotes: 5000,
-    minRating: 6.5
+    description: "IMDb 评分不低于 7.0、投票数不少于 25,000 的惊悚电影",
+    genreId: 53
   }
 };
 
@@ -280,13 +259,14 @@ function DiscoveryListPage() {
   const definition = DISCOVERY_LISTS[slug];
   const [searchParams, setSearchParams] = useSearchParams();
   const rawYear = searchParams.get("year") ?? "";
-  const selectedYear = /^\d{4}$/.test(rawYear) && Number(rawYear) >= 1870 && Number(rawYear) <= 2100
+  const selectedYear = /^\\d{4}$/.test(rawYear) && Number(rawYear) >= 1870 && Number(rawYear) <= 2100
     ? rawYear
     : "";
-  const [items, setItems] = useState<DiscoveryItem[]>([]);
+  const [items, setItems] = useState<ThemeChartItem[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const [total, setTotal] = useState(0);
+  const [snapshotDate, setSnapshotDate] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -294,22 +274,15 @@ function DiscoveryListPage() {
     if (!definition) return;
     setLoading(true);
     setError("");
-    const params = new URLSearchParams({
-      media_type: "movie",
-      page: String(nextPage),
-      with_genres: definition.genre,
-      min_votes: String(definition.minVotes),
-      min_rating: String(definition.minRating),
-      sort_by: "vote_average.desc"
-    });
-    if (definition.maxVotes) params.set("max_votes", String(definition.maxVotes));
-    if (selectedYear) params.set("year", selectedYear);
     try {
-      const data = await api.discoveryDiscover(params);
+      const data = await api.themeChart(
+        slug, nextPage, selectedYear ? Number(selectedYear) : undefined
+      );
       setItems((current) => append ? current.concat(data.items) : data.items);
       setPage(data.page);
       setTotalPages(data.total_pages);
       setTotal(data.total_results);
+      setSnapshotDate(data.chart.snapshot_date);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -348,9 +321,9 @@ function DiscoveryListPage() {
     <>
       <div className="breadcrumb"><Link to="/">发现</Link><span>/</span><span>恐怖与惊悚专题</span></div>
       <PageHeading
-        eyebrow="HORROR & THRILLER"
+        eyebrow="HORROR & THRILLER · IMDb"
         title={definition.title}
-        description={definition.description + "。按类型与投票量精选，页面评分统一展示 IMDb 数据。按页在线获取，不做全量导入。"}
+        description={definition.description + "。成员按月度快照更新，榜内评分和排序读取本机 IMDb 评分索引。"}
         action={
           <label className="select-wrap">
             上映年份
@@ -362,7 +335,7 @@ function DiscoveryListPage() {
         }
       />
       <div className="result-caption">
-        <span>{selectedYear ? selectedYear + " 年 · " : "全部年份 · "}TMDB 在线精选</span>
+        <span>{selectedYear ? selectedYear + " 年 · " : "全部年份 · "}IMDb 评分排序 · 快照 {snapshotDate || "加载中"}</span>
         <span>{total.toLocaleString()} 部 · 第 {page} / {Math.max(totalPages, 1)} 页</span>
       </div>
       {error && <div className="inline-error">{error}</div>}
@@ -371,41 +344,36 @@ function DiscoveryListPage() {
           <div className="movie-grid">{items.map((item) => <ExternalMovieCard key={item.media_type + ":" + item.provider_id} item={item} />)}</div>
           {page < totalPages && <button className="secondary-button load-more" onClick={() => void load(page + 1, true)} disabled={loading}>{loading ? "正在加载…" : "加载下一页"}</button>}
         </>
-      ) : loading ? <Loading /> : <EmptyState title="暂时没有符合条件的作品" detail="可以更换年份，或稍后再试。" />}
+      ) : loading ? <Loading /> : <EmptyState title="暂时没有符合条件的作品" detail="请稍后重试，或检查专题数据文件是否已归档。" />}
       <p className="tmdb-attribution">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
     </>
   );
 }
 
 function DiscoverySpotlight() {
-  const [lists, setLists] = useState<{ key: string; title: string; items: DiscoveryItem[] }[]>([]);
+  const [lists, setLists] = useState<{ key: string; title: string; items: ThemeChartItem[] }[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
     const definitions = Object.entries(DISCOVERY_LISTS);
     Promise.all(definitions.map(async ([key, definition]) => {
-      const params = new URLSearchParams({
-        media_type: "movie",
-        page: "1",
-        with_genres: definition.genre,
-        min_votes: String(definition.minVotes),
-        min_rating: String(definition.minRating),
-        sort_by: "vote_average.desc"
-      });
-      if (definition.maxVotes) params.set("max_votes", String(definition.maxVotes));
-      const data = await api.discoveryDiscover(params);
-      return { key, title: definition.title, items: data.items.slice(0, 5) };
-    })).then((data) => { if (active) setLists(data); })
-      .catch(() => { if (active) setLists([]); })
-      .finally(() => { if (active) setLoading(false); });
+      try {
+        const data = await api.themeChart(key, 1);
+        return { key, title: definition.title, items: data.items.slice(0, 5) };
+      } catch {
+        return null;
+      }
+    })).then((data) => {
+      if (active) setLists(data.filter((item): item is { key: string; title: string; items: ThemeChartItem[] } => item !== null));
+    }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
 
   return (
     <section className="genre-spotlight">
       <div className="section-heading">
-        <div><div className="eyebrow">HORROR & THRILLER</div><h2>恐怖与惊悚专题</h2><p>按类型与热度精选，评分统一展示 IMDb 数据。</p></div>
+        <div><div className="eyebrow">HORROR & THRILLER</div><h2>恐怖与惊悚专题</h2><p>IMDb 评分与投票数为唯一评分依据，TMDB 仅用于影片关联和详情。</p></div>
         <Link className="text-link" to="/search">更多类型筛选 <span>→</span></Link>
       </div>
       {loading ? <Loading label="正在加载恐怖与惊悚精选…" /> : lists.length === 0 ? (
@@ -418,7 +386,7 @@ function DiscoverySpotlight() {
               {list.items.map((item) => (
                 <Link className="spotlight-item" key={item.media_type + ":" + item.provider_id} to={"/tmdb/" + item.media_type + "/" + item.provider_id}>
                   {item.poster_path ? <img src={"https://image.tmdb.org/t/p/w92" + item.poster_path} alt="" loading="lazy" /> : <span className="spotlight-placeholder">MH</span>}
-                  <span className="spotlight-item-copy"><strong>{item.title}</strong><small>{item.year ?? "年份未知"} · IMDb ★ {item.imdb_rating?.toFixed(1) ?? "暂无评分"} · {item.imdb_rating_count?.toLocaleString() ?? "暂无投票人数"} 票</small></span>
+                  <span className="spotlight-item-copy"><strong>{item.title}</strong><small>#{item.rank} · {item.year ?? "年份未知"} · IMDb ★ {item.imdb_rating?.toFixed(1) ?? "暂无评分"} · {item.imdb_rating_count?.toLocaleString() ?? "暂无投票人数"} 票</small></span>
                 </Link>
               ))}
               {list.items.length === 0 && <p className="spotlight-empty">暂无符合条件的作品</p>}

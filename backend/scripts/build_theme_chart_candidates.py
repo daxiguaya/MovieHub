@@ -29,8 +29,8 @@ TMDB_API = "https://api.themoviedb.org/3"
 TMDB_GENRES = {"horror": 27, "thriller": 53}
 BASICS_URL = "https://datasets.imdbws.com/title.basics.tsv.gz"
 RATINGS_INDEX_DEFAULT = Path(settings.data_dir) / "db" / "imdb-ratings.sqlite3"
-MAPPING_CACHE_NAME = "imdb-tmdb-mappings-v1.json"
-MAPPING_CACHE_VERSION = 1
+MAPPING_CACHE_NAME = "imdb-tmdb-mappings-v2.json"
+MAPPING_CACHE_VERSION = 2
 MAPPING_CACHE_TTL_DAYS = 45
 CSV_FIELDS = [
     "imdb_id", "title", "year", "imdb_rating", "imdb_votes", "imdb_genres",
@@ -201,9 +201,22 @@ def _resolve_imdb_id(
     movie = results[0]
     tmdb_id = movie.get("id") if isinstance(movie, dict) else None
     genre_ids = movie.get("genre_ids") if isinstance(movie, dict) else None
-    if not isinstance(tmdb_id, int) or not isinstance(genre_ids, list):
+    if (
+        not isinstance(tmdb_id, int)
+        or not isinstance(genre_ids, list)
+        or not all(isinstance(value, int) and not isinstance(value, bool) for value in genre_ids)
+    ):
         raise ValueError(f"TMDB Find returned an invalid unique movie result for {imdb_id}")
-    return tmdb_id, movie
+    # Persist only fields needed for classification/display metadata. In
+    # particular, do not cache overview text or unrelated provider fields.
+    compact_movie = {
+        "id": tmdb_id,
+        "genre_ids": sorted(set(genre_ids)),
+        "title": str(movie.get("title") or ""),
+        "original_title": str(movie.get("original_title") or ""),
+        "release_date": str(movie.get("release_date") or ""),
+    }
+    return tmdb_id, compact_movie
 
 
 def _resolve_all(

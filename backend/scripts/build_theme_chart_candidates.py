@@ -439,7 +439,8 @@ def main() -> int:
     parser.add_argument("--min-tmdb-votes", type=int, default=1000)
     parser.add_argument("--min-rating", type=float, default=7.0)
     parser.add_argument("--min-imdb-votes", type=int, default=25000)
-    parser.add_argument("--previous-dir", type=Path)\n    parser.add_argument("--refresh-basics", action="store_true", help="Refresh the official IMDb title.basics dataset before generating candidates")
+    parser.add_argument("--previous-dir", type=Path)
+    parser.add_argument("--refresh-basics", action="store_true", help="Refresh the official IMDb title.basics dataset before generating candidates")
     args = parser.parse_args()
     token = settings.tmdb_api_read_token
     if not token:

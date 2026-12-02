@@ -354,7 +354,11 @@ def test_monthly_theme_candidate_runner_only_generates_review_artifacts(tmp_path
     monkeypatch.setattr(updater, "build_candidates", fake_build)
     state = {}
     result = updater.run_theme_chart_candidates(
-        {"theme_charts_max_pages": 12, "theme_charts_min_tmdb_votes": 1500},
+        {
+            "theme_charts_max_pages": 12,
+            "theme_charts_min_tmdb_votes": 1500,
+            "theme_charts_refresh_basics": True,
+        },
         state,
         date(2027, 1, 1),
     )

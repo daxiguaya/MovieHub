@@ -336,6 +336,13 @@ def run_theme_chart_candidates(config: dict, state: dict, today: date) -> dict:
         Path(settings.data_dir) / "discovery" / "theme-chart-candidates"
         / previous_month_start.isoformat()
     )
+    if not previous_dir.is_dir():
+        # The first generated month compares against the currently imported,
+        # manually reviewed initial pair rather than reporting an empty diff.
+        initial_snapshot = (
+            Path(settings.data_dir) / "discovery" / "theme-charts" / "2026-12-02"
+        )
+        previous_dir = initial_snapshot if initial_snapshot.is_dir() else None
     result = build_candidates(
         output_dir,
         today.isoformat(),

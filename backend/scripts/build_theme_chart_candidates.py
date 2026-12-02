@@ -183,6 +183,17 @@ def _load_ratings(path: Path, imdb_ids: set[str]) -> dict[str, tuple[float, int]
     return found
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while True:
+            chunk = source.read(4 * 1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
@@ -342,6 +353,8 @@ def build_candidates(
             "source": {
                 "tmdb_discover": "https://developer.themoviedb.org/reference/discover-movie",
                 "imdb_basics": BASICS_URL,
+                "imdb_basics_cache_bytes": basics_path.stat().st_size,
+                "imdb_basics_cache_sha256": _sha256_file(basics_path),
                 "imdb_ratings_index": str(ratings_index),
                 "imdb_terms": "personal, non-commercial use only; keep all outputs private",
             },

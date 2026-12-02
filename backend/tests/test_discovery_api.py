@@ -13,6 +13,8 @@ def _client(monkeypatch):
     monkeypatch.setattr(poster_cache_service, "clear_expired_cache", lambda: 0)
     monkeypatch.setattr(provider_response_cache, "clear_expired", lambda: 0)
     monkeypatch.setattr(provider_response_cache, "backup_daily", lambda *args, **kwargs: None)
+    monkeypatch.setattr(discovery.theme_chart_service, "get_movie_detail", lambda *args, **kwargs: None)
+    monkeypatch.setattr(discovery.theme_chart_service, "save_movie_detail", lambda *args, **kwargs: False)
     return TestClient(app)
 
 

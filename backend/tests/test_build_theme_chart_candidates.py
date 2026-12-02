@@ -86,7 +86,7 @@ def test_monthly_refresh_replaces_basics_only_after_full_validation(tmp_path, mo
     cache.write_bytes(b"old-known-good-cache" * 100)
     payload = gzip.compress(
         b"tconst\\ttitleType\\tprimaryTitle\\tstartYear\\tisAdult\\tgenres\\n"
-        + (b"tt0000001\\tmovie\\tExample\\t2000\\t0\\tHorror\\n" * 100)
+        + bytes(range(256)) * 16
     )
 
     class Response(io.BytesIO):

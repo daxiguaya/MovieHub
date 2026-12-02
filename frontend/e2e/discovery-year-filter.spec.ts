@@ -32,9 +32,9 @@ async function installDiscoveryApi(page) {
     const year = url.searchParams.get("year");
     const slug = url.pathname.split("/").pop() || "horror-high";
     const items = year === "2000"
-      ? [discoveryItem(2000, "千禧年恐怖片", 2000)]
+      ? [discoveryItem(2000, "千禧年惊悚片", 2000)]
       : year === "2020"
-        ? [discoveryItem(2020, "近年恐怖片", 2020)]
+        ? [discoveryItem(2020, "近年惊悚片", 2020)]
         : [
             discoveryItem(2020, "近年恐怖片", 2020),
             discoveryItem(2000, "千禧年恐怖片", 2000)
@@ -72,8 +72,8 @@ test("filters the complete horror list by release year and keeps the year in the
   await page.goto("/discover/horror-high");
 
   await expect(page.getByRole("heading", { name: "恐怖片高分榜" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "近年恐怖片", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "千禧年恐怖片", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "近年惊悚片", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "千禧年惊悚片", exact: true })).toBeVisible();
 
   await page.getByLabel("按上映年份筛选").selectOption("2000");
   await expect(page).toHaveURL(/year=2000/);

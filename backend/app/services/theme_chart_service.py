@@ -230,6 +230,29 @@ def import_snapshot(snapshot_dir: Path, snapshot_date: str, *, expected_counts: 
                     for row in rows
                 ],
             )
+
+        # A newly imported monthly snapshot is the refresh boundary for its
+        # members' provider metadata. Keep unrelated/current cross-chart
+        # members, but force imported members to be re-enriched on demand.
+        connection.execute(
+            """DELETE FROM theme_chart_movie_details
+               WHERE tmdb_id IN (
+                   SELECT tmdb_id FROM theme_chart_items
+                   WHERE snapshot_date=? AND chart_slug IN (?, ?)
+               )
+               OR NOT EXISTS (
+                   SELECT 1
+                   FROM theme_chart_items AS item
+                   JOIN (
+                       SELECT chart_slug, MAX(snapshot_date) AS snapshot_date
+                       FROM theme_chart_snapshots GROUP BY chart_slug
+                   ) AS latest
+                     ON latest.chart_slug=item.chart_slug
+                    AND latest.snapshot_date=item.snapshot_date
+                   WHERE item.tmdb_id=theme_chart_movie_details.tmdb_id
+               )""",
+            (snapshot_date, *CHARTS.keys()),
+        )
     return {slug: len(rows) for slug, rows in prepared.items()}
 
 

@@ -85,7 +85,7 @@ def test_monthly_refresh_replaces_basics_only_after_full_validation(tmp_path, mo
     cache = tmp_path / "title.basics.tsv.gz"
     cache.write_bytes(b"old-known-good-cache" * 100)
     payload = gzip.compress(
-        b"tconst\\ttitleType\\tprimaryTitle\\tstartYear\\tisAdult\\tgenres\\n"
+        b"tconst\ttitleType\tprimaryTitle\tstartYear\tisAdult\tgenres\n"
         + bytes(range(256)) * 16
     )
 
@@ -96,7 +96,7 @@ def test_monthly_refresh_replaces_basics_only_after_full_validation(tmp_path, mo
     result = builder._download_basics(cache, refresh=True)
 
     assert result == cache
-    assert gzip.open(cache, "rt", encoding="utf-8").readline().startswith("tconst\\ttitleType")
+    assert gzip.open(cache, "rt", encoding="utf-8").readline().startswith("tconst\ttitleType")
     assert not cache.with_suffix(cache.suffix + ".part").exists()
 
 

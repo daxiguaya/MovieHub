@@ -340,6 +340,10 @@ def test_monthly_theme_candidate_runner_only_generates_review_artifacts(tmp_path
     monkeypatch.setattr(updater.settings, "tmdb_api_read_token", "test-token")
     monkeypatch.setattr(updater, "index_database_path", lambda: tmp_path / "imdb-ratings.sqlite3")
     monkeypatch.setattr(updater, "write_state", lambda state: None)
+    initial_snapshot = tmp_path / "discovery" / "theme-charts" / "2026-12-02"
+    initial_snapshot.mkdir(parents=True)
+    (initial_snapshot / "horror.csv").write_text("imdb_id\\ntt0000001\\n", encoding="utf-8")
+    (initial_snapshot / "thriller.csv").write_text("imdb_id\\ntt0000002\\n", encoding="utf-8")
     calls = []
 
     def fake_build(output_dir, snapshot_date, **kwargs):
@@ -359,6 +363,7 @@ def test_monthly_theme_candidate_runner_only_generates_review_artifacts(tmp_path
     assert calls[0][0] == tmp_path / "discovery" / "theme-chart-candidates" / "2027-01-01"
     assert calls[0][1] == "2027-01-01"
     assert calls[0][2]["max_pages"] == 12
+    assert calls[0][2]["previous_dir"] == initial_snapshot
     assert state["last_theme_candidate_month"] == "2027-01"
     assert state["last_theme_candidate_date"] == "2027-01-01"
 

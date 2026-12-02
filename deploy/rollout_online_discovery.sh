@@ -10,6 +10,9 @@ ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd -P)
 MODE=check
 if [ "$#" -ge 1 ]; then MODE=$1; fi
 
+COMPOSE_MERGE_DIR=$(mktemp -d)
+trap 'rm -rf "$COMPOSE_MERGE_DIR"' EXIT
+
 if [ "$ROOT" != "$EXPECTED_ROOT" ]; then
   echo "[FAIL] Expected production repo at $EXPECTED_ROOT, got $ROOT" >&2
   exit 1
@@ -43,13 +46,25 @@ if ! git diff --quiet HEAD -- . ':(exclude)docker-compose.yml'; then
   git status --short >&2
   exit 1
 fi
-# Production may intentionally keep a local Compose override (for example,
-# fixed NPM-network IPs). Preserve it, but stop if upstream itself changed
-# docker-compose.yml since this checkout; that requires an explicit review.
-if ! git diff --quiet HEAD origin/main -- docker-compose.yml; then
-  echo "[FAIL] origin/main changed docker-compose.yml since this production checkout." >&2
-  echo "Review the upstream Compose change against the production override before retrying." >&2
+# Preserve NAS-local Compose overrides while incorporating non-conflicting
+# upstream changes (for example, a newly required updater environment variable).
+# A true same-line conflict still fails closed before any production mutation.
+git show HEAD:docker-compose.yml > "$COMPOSE_MERGE_DIR/base.yml"
+git show origin/main:docker-compose.yml > "$COMPOSE_MERGE_DIR/upstream.yml"
+cp docker-compose.yml "$COMPOSE_MERGE_DIR/local.yml"
+if ! git merge-file -p \
+  "$COMPOSE_MERGE_DIR/local.yml" \
+  "$COMPOSE_MERGE_DIR/base.yml" \
+  "$COMPOSE_MERGE_DIR/upstream.yml" > "$COMPOSE_MERGE_DIR/merged.yml"; then
+  echo "[FAIL] Local docker-compose.yml has conflicting edits with origin/main." >&2
+  echo "No production files or containers were changed. Resolve the conflict explicitly." >&2
+  diff -u "$COMPOSE_MERGE_DIR/local.yml" "$COMPOSE_MERGE_DIR/merged.yml" >&2 || true
   exit 1
+fi
+if ! git diff --quiet HEAD origin/main -- docker-compose.yml; then
+  echo "[OK] Upstream Compose changes can be merged with the NAS-local override."
+elif ! git diff --quiet HEAD -- docker-compose.yml; then
+  echo "[OK] Preserving NAS-local Compose override; upstream Compose is unchanged."
 fi
 if ! git merge-base --is-ancestor HEAD origin/main; then
   echo "[FAIL] Production HEAD is not a fast-forward ancestor of origin/main." >&2
@@ -161,9 +176,22 @@ echo "Backed up current IMDb updater config."
 echo "[3/6] Saving current images and fast-forwarding production checkout..."
 docker tag moviehub-backend:local "$ROLLBACK_BACKEND"
 docker tag moviehub-frontend:local "$ROLLBACK_FRONTEND"
-# Keep the NAS-local Compose override unstaged and untouched. The preflight
-# already verified that origin/main has no Compose change to merge over it.
-git merge --ff-only origin/main
+# If upstream changed Compose, temporarily restore the tracked base so the
+# fast-forward can proceed, then re-apply the precomputed three-way merge.
+# The merged file retains non-conflicting NAS-local overrides and new upstream
+# service settings. A same-line conflict was rejected during read-only preflight.
+if ! git diff --quiet HEAD origin/main -- docker-compose.yml; then
+  cp docker-compose.yml "$COMPOSE_MERGE_DIR/local-before-fast-forward.yml"
+  git checkout -- docker-compose.yml
+  if ! git merge --ff-only origin/main; then
+    cp "$COMPOSE_MERGE_DIR/local-before-fast-forward.yml" docker-compose.yml
+    echo "[FAIL] Fast-forward failed; restored the NAS-local Compose file." >&2
+    exit 1
+  fi
+  cp "$COMPOSE_MERGE_DIR/merged.yml" docker-compose.yml
+else
+  git merge --ff-only origin/main
+fi
 
 echo "[4/6] Building the MovieHub backend, IMDb updater, and frontend images..."
 docker compose build moviehub moviehub-imdb-updater moviehub-web
@@ -244,6 +272,7 @@ PY
 on_exit() {
   status=$?
   if [ "$status" -ne 0 ] && [ "$ROLLBACK_NEEDED" -eq 1 ]; then rollback; fi
+  rm -rf "$COMPOSE_MERGE_DIR"
   exit "$status"
 }
 trap on_exit EXIT

@@ -70,7 +70,7 @@ def _tmdb_get(path: str, params: dict[str, Any], token: str) -> dict[str, Any]:
 def _validate_basics_download(path: Path) -> None:
     """Validate the official TSV schema and the complete gzip stream."""
     with gzip.open(path, "rb") as source:
-        header = source.readline().decode("utf-8").rstrip("\\r\\n").split("\\t")
+        header = source.readline().decode("utf-8").rstrip("\r\n").split("\t")
         required = {"tconst", "titleType", "primaryTitle", "startYear", "isAdult", "genres"}
         if not required.issubset(header):
             raise ValueError("Downloaded IMDb title.basics dataset is missing required columns")

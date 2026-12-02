@@ -11,6 +11,10 @@ def test_theme_chart_api_returns_snapshot_page(monkeypatch):
     monkeypatch.setattr(poster_cache_service, "clear_expired_cache", lambda: 0)
     monkeypatch.setattr(provider_response_cache, "clear_expired", lambda: 0)
     monkeypatch.setattr(provider_response_cache, "backup_daily", lambda *args, **kwargs: None)
+    async def fake_tmdb_detail(endpoint, params=None, ttl=900):
+        return {"poster_path": "/poster.jpg", "backdrop_path": "/backdrop.jpg"}
+
+    monkeypatch.setattr(theme_charts.tmdb_client, "get_json", fake_tmdb_detail)
     monkeypatch.setattr(
         theme_charts.theme_chart_service,
         "get_page",
@@ -61,6 +65,7 @@ def test_theme_chart_api_returns_snapshot_page(monkeypatch):
     assert body["items"][0]["imdb_rating"] == 8.1
     assert body["items"][0]["rank"] == 1
     assert body["items"][0]["is_adult"] is False
+    assert body["items"][0]["poster_path"] == "/poster.jpg"
 
 
 def test_theme_chart_api_rejects_unknown_chart(monkeypatch):

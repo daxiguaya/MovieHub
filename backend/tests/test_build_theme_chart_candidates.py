@@ -92,12 +92,14 @@ def test_imdb_first_builder_uses_all_qualified_ids_and_writes_review_only_pair(t
 
 def test_exact_tmdb_find_requires_exactly_one_movie_result(monkeypatch):
     payloads = iter([
-        {"movie_results": [{"id": 11, "genre_ids": [27]}]},
+        {"movie_results": [{"id": 11, "genre_ids": [27], "overview": "must not be persisted"}]},
         {"movie_results": []},
         {"movie_results": [{"id": 11, "genre_ids": [27]}, {"id": 12, "genre_ids": [27]}]},
     ])
     monkeypatch.setattr(builder, "_tmdb_get", lambda *args: next(payloads))
-    assert builder._resolve_imdb_id("token", "tt0000001")[0] == 11
+    match = builder._resolve_imdb_id("token", "tt0000001")
+    assert match[0] == 11
+    assert "overview" not in match[1]
     assert builder._resolve_imdb_id("token", "tt0000002") is None
     assert builder._resolve_imdb_id("token", "tt0000003") is None
 

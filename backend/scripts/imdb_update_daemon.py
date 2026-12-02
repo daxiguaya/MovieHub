@@ -56,7 +56,7 @@ def load_config() -> dict:
         raise ValueError("IMDb update config must be a JSON object")
     config = {**defaults, **raw}
     if not isinstance(config["enabled"], bool) or not isinstance(config["auto_apply"], bool) or not isinstance(config["theme_charts_enabled"], bool) or not isinstance(config["theme_charts_refresh_basics"], bool):
-        raise ValueError("enabled, auto_apply and theme_charts_enabled must be JSON booleans")
+        raise ValueError("enabled, auto_apply, theme_charts_enabled and theme_charts_refresh_basics must be JSON booleans")
     for key in ("run_at", "theme_charts_run_at"):
         hour, minute = (int(part) for part in config[key].split(":"))
         if not (0 <= hour <= 23 and 0 <= minute <= 59):

@@ -101,7 +101,7 @@ def test_monthly_refresh_replaces_basics_only_after_full_validation(tmp_path, mo
     result = builder._download_basics(cache, refresh=True)
 
     assert result == cache
-    assert gzip.open(cache, "rt", encoding="utf-8").readline().startswith("tconst\ttitleType")
+    assert gzip.open(cache, "rb").readline().startswith(b"tconst\ttitleType")
     assert not cache.with_suffix(cache.suffix + ".part").exists()
 
 

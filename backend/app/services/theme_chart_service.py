@@ -269,7 +269,15 @@ def get_movie_detail(tmdb_id: int, language: str = "zh-CN") -> dict[str, Any] | 
     with _LOCK, _connect() as connection:
         _init_schema(connection)
         member = connection.execute(
-            "SELECT 1 FROM theme_chart_items WHERE tmdb_id=? LIMIT 1",
+            """SELECT 1
+               FROM theme_chart_items AS item
+               JOIN (
+                   SELECT chart_slug, MAX(snapshot_date) AS snapshot_date
+                   FROM theme_chart_snapshots GROUP BY chart_slug
+               ) AS latest
+                 ON latest.chart_slug=item.chart_slug
+                AND latest.snapshot_date=item.snapshot_date
+               WHERE item.tmdb_id=? LIMIT 1""",
             (tmdb_id,),
         ).fetchone()
         if member is None:
@@ -319,7 +327,15 @@ def save_movie_detail(tmdb_id: int, payload: dict[str, Any], language: str = "zh
     with _LOCK, _connect() as connection:
         _init_schema(connection)
         member = connection.execute(
-            "SELECT 1 FROM theme_chart_items WHERE tmdb_id=? LIMIT 1",
+            """SELECT 1
+               FROM theme_chart_items AS item
+               JOIN (
+                   SELECT chart_slug, MAX(snapshot_date) AS snapshot_date
+                   FROM theme_chart_snapshots GROUP BY chart_slug
+               ) AS latest
+                 ON latest.chart_slug=item.chart_slug
+                AND latest.snapshot_date=item.snapshot_date
+               WHERE item.tmdb_id=? LIMIT 1""",
             (tmdb_id,),
         ).fetchone()
         if member is None:

@@ -125,6 +125,7 @@ export interface DiscoveryItem {
   imdb_id?: string | null;
   imdb_rating?: number | null;
   imdb_rating_count?: number | null;
+  is_adult?: boolean;
 }
 
 export interface DiscoverySearchResponse {

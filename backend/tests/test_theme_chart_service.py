@@ -113,13 +113,22 @@ def test_theme_movie_details_are_persisted_with_bounded_freshness(tmp_path, monk
     assert service.save_movie_detail(999, {"id": 999, "overview": "not a chart member"}) is False
 
 
-def test_theme_movie_detail_cache_expires_and_prunes(tmp_path, monkeypatch):
+def test_theme_movie_detail_cache_uses_stale_copy_then_prunes(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "_database_path", lambda: tmp_path / "theme-charts.sqlite3")
     source = tmp_path / "source"
     source.mkdir()
     _write_csv(source / "horror.csv", [_row("tt0000001", 101, "Alpha", 2001, 27)])
     _write_csv(source / "thriller.csv", [_row("tt0000002", 102, "Beta", 2002, 53)])
     service.import_snapshot(source, "2026-12-02")
+    now = [1_800_000_000]
+    monkeypatch.setattr(service.time, "time", lambda: now[0])
     service.save_movie_detail(101, {"id": 101, "title": "Alpha"})
-    monkeypatch.setattr(service.time, "time", lambda: 1_900_000_000)
+
+    now[0] += service.DETAIL_FRESH_TTL + 1
+    stale = service.get_movie_detail(101)
+    assert stale is not None
+    assert stale["fresh"] is False
+    assert stale["payload"]["title"] == "Alpha"
+
+    now[0] += service.DETAIL_MAX_AGE
     assert service.get_movie_detail(101) is None

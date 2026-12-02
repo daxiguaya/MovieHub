@@ -52,7 +52,12 @@ def _tmdb_get(path: str, params: dict[str, Any], token: str) -> dict[str, Any]:
             return payload
         except urllib.error.HTTPError as exc:
             if exc.code == 429 and attempt < 3:
-                time.sleep(min(30, int(exc.headers.get("Retry-After", "5"))))
+                retry_after = exc.headers.get("Retry-After", "5")
+                try:
+                    delay = max(1, int(retry_after))
+                except ValueError:
+                    delay = 5
+                time.sleep(min(30, delay))
                 continue
             raise RuntimeError(f"TMDB request failed ({exc.code}) for {path}") from exc
         except (urllib.error.URLError, TimeoutError):
@@ -124,8 +129,8 @@ def _resolve_imdb_ids(token: str, candidates: dict[int, dict[str, Any]]) -> tupl
             resolved[imdb_id] = (-1, {"conflict_tmdb_ids": [resolved[imdb_id][0], tmdb_id]})
         else:
             resolved[imdb_id] = (tmdb_id, item)
-        if index % 20 == 0:
-            time.sleep(0.25)
+        # Keep external-ID lookups deliberately below common provider rate limits.
+        time.sleep(0.1)
     return resolved, no_external_id
 
 

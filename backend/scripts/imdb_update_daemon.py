@@ -44,9 +44,10 @@ def load_config() -> dict:
         "retry_minutes": 15,
         "theme_charts_enabled": False,
         "theme_charts_run_day": 1,
-        "theme_charts_run_at": "03:00",
+        "theme_charts_run_at": "02:00",
         "theme_charts_max_pages": 20,
         "theme_charts_min_tmdb_votes": 1000,
+        "theme_charts_refresh_basics": True,
     }
     if not CONFIG_PATH.is_file():
         return defaults
@@ -54,8 +55,8 @@ def load_config() -> dict:
     if not isinstance(raw, dict):
         raise ValueError("IMDb update config must be a JSON object")
     config = {**defaults, **raw}
-    if not isinstance(config["enabled"], bool) or not isinstance(config["auto_apply"], bool) or not isinstance(config["theme_charts_enabled"], bool):
-        raise ValueError("enabled, auto_apply and theme_charts_enabled must be JSON booleans")
+    if not isinstance(config["enabled"], bool) or not isinstance(config["auto_apply"], bool) or not isinstance(config["theme_charts_enabled"], bool) or not isinstance(config["theme_charts_refresh_basics"], bool):
+        raise ValueError("enabled, auto_apply, theme_charts_enabled and theme_charts_refresh_basics must be JSON booleans")
     for key in ("run_at", "theme_charts_run_at"):
         hour, minute = (int(part) for part in config[key].split(":"))
         if not (0 <= hour <= 23 and 0 <= minute <= 59):
@@ -352,7 +353,8 @@ def run_theme_chart_candidates(config: dict, state: dict, today: date) -> dict:
         min_tmdb_votes=int(config["theme_charts_min_tmdb_votes"]),
         min_rating=7.0,
         min_imdb_votes=25000,
-        previous_dir=previous_dir if previous_dir.is_dir() else None,
+        previous_dir=previous_dir if previous_dir and previous_dir.is_dir() else None,
+        refresh_basics=bool(config["theme_charts_refresh_basics"]),
     )
     state["last_theme_candidate_month"] = today.strftime("%Y-%m")
     state["last_theme_candidate_date"] = today.isoformat()

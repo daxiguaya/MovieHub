@@ -58,10 +58,26 @@ This database is independent of `movies.db`, `imdb-ratings.sqlite3`, and the bou
 
 The existing `moviehub-imdb-updater` container also runs the monthly candidate builder; no additional service or container is introduced. Its schedule is controlled by the same mounted `config/imdb-update.json` file:
 
+For an existing NAS configuration, preserve the daily settings and add these monthly keys (the current NAS config without these keys leaves monthly generation disabled):
+
+```json
+{
+  "theme_charts_enabled": true,
+  "theme_charts_run_day": 1,
+  "theme_charts_run_at": "02:00",
+  "theme_charts_max_pages": 20,
+  "theme_charts_min_tmdb_votes": 1000,
+  "theme_charts_refresh_basics": true
+}
+```
+
+
 - Daily IMDb ratings/index refresh: `run_at` (default 00:00 Asia/Shanghai).
 - Monthly candidate generation: `theme_charts_run_day` and `theme_charts_run_at` (default day 1 at 02:00 Asia/Shanghai).
 - The monthly job runs only after the current day's IMDb refresh has succeeded.
 - `theme_charts_max_pages` controls the number of TMDB Discover pages per genre (default 20); `theme_charts_min_tmdb_votes` is only a broad discovery prefilter.
+- `theme_charts_refresh_basics` defaults to `true`: each monthly run downloads a fresh official `title.basics.tsv.gz` before candidate generation.
+- The Basics download is written to a temporary `.part` file, checked for the required TSV columns and full gzip/CRC integrity, and atomically replaces the previous cache only after validation. A failed download leaves the previous cache intact and the monthly run fails/retries rather than silently using stale metadata.
 
 For Horror (TMDB genre 27) and Thriller (genre 53), the builder obtains candidates from TMDB Discover, resolves exact IMDb IDs through TMDB `external_ids`, reads movie type/year/IMDb genres from IMDb's official `title.basics.tsv.gz`, and reads ratings/votes from the private local IMDb ratings index. It applies IMDb rating >= 7.0, votes >= 25,000, movie-only, and Documentary exclusion rules. It does not fuzzy-match titles.
 
@@ -75,7 +91,7 @@ The private output is written under:
   DIFF.md
 ```
 
-The official IMDb basics file is cached outside the dated output directories under `/data/discovery/theme-chart-candidates/.source-cache/`. Candidate files and IMDb-derived material must remain private and must never be committed to GitHub.
+The official IMDb basics file is cached outside the dated output directories under `/data/discovery/theme-chart-candidates/.source-cache/title.basics.tsv.gz`. It is refreshed on each scheduled monthly candidate run by default; set `theme_charts_refresh_basics` to `false` only if you deliberately want to reuse the last verified copy. Candidate files and IMDb-derived material must remain private and must never be committed to GitHub.
 
 Generation is review-only: it never changes the live theme-chart database. Inspect both CSVs, `review-report.json` (including mapping conflicts, thresholds, duplicate checks, count warnings and SHA-256 checksums), and `DIFF.md`. Only after completing that review, set `approved` to `true` in the report. Then run the explicit import:
 

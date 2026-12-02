@@ -333,6 +333,7 @@ def test_monthly_theme_candidate_schedule_defaults_are_safe(tmp_path, monkeypatc
     assert config["theme_charts_run_day"] == 1
     assert config["theme_charts_run_at"] == "03:00"
     assert config["theme_charts_max_pages"] == 20
+    assert config["theme_charts_refresh_basics"] is True
 
 
 def test_monthly_theme_candidate_runner_only_generates_review_artifacts(tmp_path, monkeypatch):
@@ -364,6 +365,7 @@ def test_monthly_theme_candidate_runner_only_generates_review_artifacts(tmp_path
     assert calls[0][1] == "2027-01-01"
     assert calls[0][2]["max_pages"] == 12
     assert calls[0][2]["previous_dir"] == initial_snapshot
+    assert calls[0][2]["refresh_basics"] is True
     assert state["last_theme_candidate_month"] == "2027-01"
     assert state["last_theme_candidate_date"] == "2027-01-01"
 

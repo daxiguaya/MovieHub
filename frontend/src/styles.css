@@ -355,3 +355,75 @@ select:focus, input:focus { border-color: rgba(196,227,107,.6); }
 .imdb-source-logo img { width: 54px; height: 54px; }
 .douban-source-logo { background: #00b51d; }
 .douban-source-logo img { width: 44px; height: 44px; }
+
+
+/* Featured first-place cards for the horror and thriller spotlight */
+.spotlight-featured-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 15px;
+  min-width: 0;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+  color: inherit;
+}
+.spotlight-featured-poster {
+  position: relative;
+  flex: 0 0 112px;
+  width: 112px;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #222b2c;
+  box-shadow: 0 7px 18px rgba(0,0,0,.24);
+}
+.spotlight-featured-poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform .35s;
+}
+.spotlight-featured-card:hover .spotlight-featured-poster img { transform: scale(1.04); }
+.spotlight-featured-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+}
+.spotlight-featured-copy > strong {
+  color: #f1f3ef;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.spotlight-featured-card:hover .spotlight-featured-copy > strong { color: var(--accent); }
+.spotlight-featured-meta { color: #e8d08c; font-size: 11px; font-weight: 700; }
+.spotlight-featured-copy > small { color: var(--muted); font-size: 10px; }
+.spotlight-featured-copy .spotlight-featured-tags { color: #aebbb1; font-size: 10px; }
+.spotlight-featured-copy p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  color: #aeb8b0;
+  font-size: 10px;
+  line-height: 1.7;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.spotlight-featured-copy .spotlight-featured-director { color: #89958d; }
+.spotlight-featured-poster .spotlight-card-type,
+.spotlight-featured-poster .spotlight-card-rank { z-index: 1; }
+.spotlight-featured-poster .spotlight-card-rank { font-size: 8px; }
+.spotlight-card-poster { flex-basis: 58px; width: 58px; }
+.spotlight-card { gap: 12px; padding: 10px 0; }
+.spotlight-card-copy { gap: 5px; }
+@media (max-width: 900px) {
+  .spotlight-featured-card { gap: 12px; }
+  .spotlight-featured-poster { flex-basis: 96px; width: 96px; }
+}
+@media (max-width: 680px) {
+  .spotlight-featured-poster { flex-basis: 104px; width: 104px; }
+  .spotlight-card-poster { flex-basis: 64px; width: 64px; }
+}

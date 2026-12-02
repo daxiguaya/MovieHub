@@ -223,11 +223,12 @@ test("shows the two IMDb horror and thriller charts and loads pages on demand", 
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "恐怖与惊悚专题" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "恐怖片高分榜" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "惊悚片高分榜" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "恐怖片冷门佳作" })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "惊悚片冷门佳作" })).toHaveCount(0);
-  await page.getByRole("link", { name: "查看完整榜单" }).first().click();
+  await expect(page.locator("a.spotlight-card")).toHaveCount(2);
+  await expect(page.locator(".spotlight-card-type.is-horror")).toContainText("恐怖");
+  await expect(page.locator(".spotlight-card-type.is-thriller")).toContainText("惊悚");
+  await expect(page.getByText("恐怖片冷门佳作")).toHaveCount(0);
+  await expect(page.getByText("惊悚片冷门佳作")).toHaveCount(0);
+  await page.getByRole("link", { name: /恐怖片高分榜 · 查看完整榜单/ }).click();
 
   await expect(page.getByRole("heading", { name: "恐怖片高分榜" })).toBeVisible();
   await expect(page.getByRole("link", { name: "恐怖榜单首屏作品" }).first()).toBeVisible();

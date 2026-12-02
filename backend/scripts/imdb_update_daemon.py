@@ -23,6 +23,8 @@ from zoneinfo import ZoneInfo
 from app.database import get_db_path
 from scripts.import_imdb_ratings import IMDB_RATINGS_URL, import_imdb_ratings
 from scripts.import_imdb_rating_index import import_imdb_rating_index
+from scripts.build_theme_chart_candidates import build_candidates
+from app.config import settings
 
 CONFIG_PATH = Path(os.environ.get("IMDB_UPDATE_CONFIG", "/config/imdb-update.json"))
 STATE_PATH = Path(os.environ.get("IMDB_UPDATE_STATE", "/state/state.json"))
@@ -40,6 +42,11 @@ def load_config() -> dict:
         "min_index_rows": 100000,
         "backup_keep": 7,
         "retry_minutes": 15,
+        "theme_charts_enabled": False,
+        "theme_charts_run_day": 1,
+        "theme_charts_run_at": "03:00",
+        "theme_charts_max_pages": 20,
+        "theme_charts_min_tmdb_votes": 1000,
     }
     if not CONFIG_PATH.is_file():
         return defaults
@@ -47,11 +54,18 @@ def load_config() -> dict:
     if not isinstance(raw, dict):
         raise ValueError("IMDb update config must be a JSON object")
     config = {**defaults, **raw}
-    if not isinstance(config["enabled"], bool) or not isinstance(config["auto_apply"], bool):
-        raise ValueError("enabled and auto_apply must be JSON booleans")
-    hour, minute = (int(part) for part in config["run_at"].split(":"))
-    if not (0 <= hour <= 23 and 0 <= minute <= 59):
-        raise ValueError("run_at must use HH:MM")
+    if not isinstance(config["enabled"], bool) or not isinstance(config["auto_apply"], bool) or not isinstance(config["theme_charts_enabled"], bool):
+        raise ValueError("enabled, auto_apply and theme_charts_enabled must be JSON booleans")
+    for key in ("run_at", "theme_charts_run_at"):
+        hour, minute = (int(part) for part in config[key].split(":"))
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            raise ValueError(f"{key} must use HH:MM")
+    if not 1 <= int(config["theme_charts_run_day"]) <= 28:
+        raise ValueError("theme_charts_run_day must be between 1 and 28")
+    if not 1 <= int(config["theme_charts_max_pages"]) <= 500:
+        raise ValueError("theme_charts_max_pages must be between 1 and 500")
+    if int(config["theme_charts_min_tmdb_votes"]) < 0:
+        raise ValueError("theme_charts_min_tmdb_votes cannot be negative")
     ZoneInfo(config["timezone"])
     if int(config["min_matched"]) < 1 or int(config["min_index_rows"]) < 1 or int(config["backup_keep"]) < 1:
         raise ValueError("min_matched, min_index_rows and backup_keep must be positive")
@@ -311,6 +325,35 @@ def run_update(config: dict, state: dict, today: date) -> dict:
     return result
 
 
+def run_theme_chart_candidates(config: dict, state: dict, today: date) -> dict:
+    """Generate private, unapproved monthly candidates; never imports them."""
+    if not settings.tmdb_api_read_token:
+        raise RuntimeError("TMDB_API_READ_TOKEN is required for monthly theme chart generation")
+    output_dir = Path(settings.data_dir) / "discovery" / "theme-chart-candidates" / today.isoformat()
+    previous_month_end = date.fromordinal(date(today.year, today.month, 1).toordinal() - 1)
+    previous_month_start = date(previous_month_end.year, previous_month_end.month, 1)
+    previous_dir = (
+        Path(settings.data_dir) / "discovery" / "theme-chart-candidates"
+        / previous_month_start.isoformat()
+    )
+    result = build_candidates(
+        output_dir,
+        today.isoformat(),
+        token=settings.tmdb_api_read_token,
+        ratings_index=index_database_path(),
+        max_pages=int(config["theme_charts_max_pages"]),
+        min_tmdb_votes=int(config["theme_charts_min_tmdb_votes"]),
+        min_rating=7.0,
+        min_imdb_votes=25000,
+        previous_dir=previous_dir if previous_dir.is_dir() else None,
+    )
+    state["last_theme_candidate_month"] = today.strftime("%Y-%m")
+    state["last_theme_candidate_date"] = today.isoformat()
+    state["last_theme_candidate_result"] = result
+    write_state(state)
+    return result
+
+
 def main() -> None:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
     LOG.info("IMDb updater started; config=%s", CONFIG_PATH)
@@ -325,22 +368,42 @@ def main() -> None:
     while True:
         try:
             config = load_config()  # Reload every loop; mounted file edits need no container recreation.
-            if not config["enabled"]:
+            if not config["enabled"] and not config["theme_charts_enabled"]:
                 time.sleep(30)
                 continue
             now = datetime.now(ZoneInfo(config["timezone"]))
-            hour, minute = (int(part) for part in config["run_at"].split(":"))
-            scheduled = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
             key = now.date().isoformat()
             state = read_state()
-            last_date = state.get("last_successful_date")
-            last_attempt = attempted.get(key, 0)
             retry_seconds = max(1, int(config["retry_minutes"])) * 60
-            if now >= scheduled and last_date != key and time.time() - last_attempt >= retry_seconds:
-                attempted[key] = time.time()
-                LOG.info("Starting scheduled IMDb dataset check for %s", key)
-                result = run_update(config, state, now.date())
-                LOG.info("IMDb update result: %s", json.dumps(result, ensure_ascii=False))
+
+            if config["enabled"]:
+                hour, minute = (int(part) for part in config["run_at"].split(":"))
+                scheduled = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+                last_date = state.get("last_successful_date")
+                last_attempt = attempted.get("imdb:" + key, 0)
+                if now >= scheduled and last_date != key and time.time() - last_attempt >= retry_seconds:
+                    attempted["imdb:" + key] = time.time()
+                    LOG.info("Starting scheduled IMDb dataset check for %s", key)
+                    result = run_update(config, state, now.date())
+                    LOG.info("IMDb update result: %s", json.dumps(result, ensure_ascii=False))
+                    state = read_state()
+
+            if config["theme_charts_enabled"] and now.day >= int(config["theme_charts_run_day"]):
+                theme_hour, theme_minute = (int(part) for part in config["theme_charts_run_at"].split(":"))
+                theme_scheduled = now.replace(hour=theme_hour, minute=theme_minute, second=0, microsecond=0)
+                month_key = now.strftime("%Y-%m")
+                last_theme_attempt = attempted.get("theme:" + month_key, 0)
+                # Build from the latest successful daily IMDb index refresh.
+                if (
+                    now >= theme_scheduled
+                    and state.get("last_successful_date") == key
+                    and state.get("last_theme_candidate_month") != month_key
+                    and time.time() - last_theme_attempt >= retry_seconds
+                ):
+                    attempted["theme:" + month_key] = time.time()
+                    LOG.info("Starting monthly horror/thriller candidate generation for %s", month_key)
+                    result = run_theme_chart_candidates(config, state, now.date())
+                    LOG.info("Monthly theme chart candidates ready for manual review: %s", json.dumps(result, ensure_ascii=False))
         except Exception:
             LOG.exception("IMDb scheduled update failed; will retry")
         time.sleep(30)

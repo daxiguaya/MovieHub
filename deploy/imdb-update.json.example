@@ -6,5 +6,10 @@
   "min_matched": 10,
   "min_index_rows": 100000,
   "backup_keep": 7,
-  "retry_minutes": 15
+  "retry_minutes": 15,
+  "theme_charts_enabled": true,
+  "theme_charts_run_day": 1,
+  "theme_charts_run_at": "02:00",
+  "theme_charts_max_pages": 20,
+  "theme_charts_min_tmdb_votes": 1000
 }

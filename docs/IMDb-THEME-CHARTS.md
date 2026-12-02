@@ -27,8 +27,9 @@ IMDb is the sole rating and ranking source. TMDB supplies the linked movie ident
 
 - Membership is fixed by a monthly candidate snapshot.
 - IMDb rating and vote-count values are read from the existing local, read-only `imdb-ratings.sqlite3` index when a chart is requested. The order therefore follows the latest installed IMDb ratings index without rebuilding the membership snapshot.
-- A newer monthly pair of reviewed CSV files can be imported explicitly. No scheduled job is created by this feature.
-- The original JSONL audit and source files remain archival inputs; the runtime does not rescan IMDb TSV files or repeat IMDb-to-TMDB matching.
+- A monthly candidate pair is generated automatically by the existing isolated IMDb updater on the configured day, after that day's IMDb ratings/index refresh succeeds.
+- Candidate generation never imports a snapshot. Both CSVs remain pending until a person reviews the quality report and both lists, marks the report approved, and invokes the importer with --approved.
+- The original JSONL audit and source files remain archival inputs; runtime chart requests do not rescan IMDb TSV files or repeat IMDb-to-TMDB matching.
 
 ## Storage
 
@@ -53,17 +54,40 @@ The imported membership is stored in a separate SQLite database beside the appli
 
 This database is independent of `movies.db`, `imdb-ratings.sqlite3`, and the bounded TMDB response cache. The full audit JSONL remains in the archive and is not loaded into the runtime database.
 
-## Explicit monthly import
+## Monthly candidate generation and manual approval
 
-Place a reviewed `horror.csv` and `thriller.csv` pair in a new dated directory under `/data/discovery/theme-charts/`, then run inside the backend container:
+The existing `moviehub-imdb-updater` container also runs the monthly candidate builder; no additional service or container is introduced. Its schedule is controlled by the same mounted `config/imdb-update.json` file:
 
-```sh
-python -m scripts.import_theme_charts \
-  --snapshot-dir /data/discovery/theme-charts/2027-01-01 \
-  --snapshot-date 2027-01-01
+- Daily IMDb ratings/index refresh: `run_at` (default 04:30 Asia/Singapore).
+- Monthly candidate generation: `theme_charts_run_day` and `theme_charts_run_at` (default day 1 at 06:00 Asia/Singapore).
+- The monthly job runs only after the current day's IMDb refresh has succeeded.
+- `theme_charts_max_pages` controls the number of TMDB Discover pages per genre (default 20); `theme_charts_min_tmdb_votes` is only a broad discovery prefilter.
+
+For Horror (TMDB genre 27) and Thriller (genre 53), the builder obtains candidates from TMDB Discover, resolves exact IMDb IDs through TMDB `external_ids`, reads movie type/year/IMDb genres from IMDb's official `title.basics.tsv.gz`, and reads ratings/votes from the private local IMDb ratings index. It applies IMDb rating >= 7.0, votes >= 25,000, movie-only, and Documentary exclusion rules. It does not fuzzy-match titles.
+
+The private output is written under:
+
+```text
+/data/discovery/theme-chart-candidates/YYYY-MM-DD/
+  horror.csv
+  thriller.csv
+  review-report.json
+  DIFF.md
 ```
 
-The importer validates the required columns, IMDb IDs, movie type, rating/vote thresholds, and genre membership before writing either chart. It imports both charts atomically. It does not download source datasets, perform provider matching, schedule itself, or touch the movie catalogue.
+The official IMDb basics file is cached outside the dated output directories under `/data/discovery/theme-chart-candidates/.source-cache/`. Candidate files and IMDb-derived material must remain private and must never be committed to GitHub.
+
+Generation is review-only: it never changes the live theme-chart database. Inspect both CSVs, `review-report.json` (including mapping conflicts, thresholds, duplicate checks, count warnings and SHA-256 checksums), and `DIFF.md`. Only after completing that review, set `approved` to `true` in the report. Then run the explicit import:
+
+```sh
+cd /volume1/docker/moviehub
+docker compose run --rm --no-deps moviehub python -m scripts.import_theme_charts \
+  --snapshot-dir /data/discovery/theme-chart-candidates/YYYY-MM-DD \
+  --snapshot-date YYYY-MM-DD \
+  --approved
+```
+
+The importer verifies the approval flag, snapshot date, and both CSV checksums before validating the required columns, IMDb IDs, movie type, rating/vote thresholds, and genre membership. Both charts are imported atomically; a failure leaves the previous live snapshots intact. There is no automatic approval or automatic replacement of the live lists.
 
 ## API
 

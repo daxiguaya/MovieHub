@@ -188,31 +188,45 @@ MOVIEHUB_IMDB_CONFIG_DIR=/volume1/docker/moviehub/config
 The entire directory is mounted read-only inside the updater (not a single file),
 and the daemon re-reads the JSON every 30 seconds. You can atomically replace
 `config/imdb-update.json` without leaving the container attached to an old
-inode; no image rebuild or container recreation is required. The safe defaults
-are disabled and dry-run-only:
+inode; no image rebuild or container recreation is required. The tracked deployment configuration now expresses the requested operating
+mode: daily automatic refresh and automatic application after all quality
+gates pass. It also enables monthly horror/thriller candidate generation:
 
 ```json
 {
-  "enabled": false,
+  "enabled": true,
   "run_at": "04:30",
   "timezone": "Asia/Singapore",
-  "auto_apply": false,
+  "auto_apply": true,
   "min_matched": 10,
   "min_index_rows": 100000,
   "backup_keep": 7,
-  "retry_minutes": 15
+  "retry_minutes": 15,
+  "theme_charts_enabled": true,
+  "theme_charts_run_day": 1,
+  "theme_charts_run_at": "06:00",
+  "theme_charts_max_pages": 20,
+  "theme_charts_min_tmdb_votes": 1000
 }
 ```
 
-After verifying that the production database is on schema v5 and that the
-mapped paths are correct, enable scheduling by setting `enabled` to `true`.
-Keep `auto_apply` false for an initial observation period. Set it to true only
-after reviewing successful dry-run results. The service checks once per day
-after the configured local time, retries failures at the configured interval,
-uses ETag or Last-Modified to avoid unnecessary downloads, and falls back to a
-download SHA-256 when the server provides neither validator. Downloads are
-written to a temporary file, fully read through gzip validation, and atomically
-renamed before import.
+Important: the NAS-mounted `config/imdb-update.json` is deliberately outside
+the Git checkout so a pull cannot overwrite it. Updating the tracked file does
+not change that mounted file. After confirming schema v5, database/index paths,
+and permissions on the NAS, copy these settings into the mounted config. The
+daemon re-reads the JSON every 30 seconds; no rebuild or container recreation
+is needed for a config-only change.
+
+With `auto_apply=true`, the updater first validates the complete official
+ratings snapshot, the local catalogue match count, and the full IMDb index row
+count/integrity. It then updates the local IMDb rating fields and atomically
+replaces the full ratings index, retaining the configured backups. This does
+not modify theme-chart membership; chart membership remains monthly and
+human-approved. The service checks once per day after the configured local
+time, retries failures at the configured interval, uses ETag or Last-Modified
+to avoid unnecessary downloads, and falls back to a download SHA-256 when the
+server provides neither validator. Downloads are written to a temporary file,
+fully read through gzip validation, and atomically renamed before import.
 
 The updater state and latest result are written under the existing writable
 MovieHub data volume at `/data/imdb-update-state/state.json` (host-side

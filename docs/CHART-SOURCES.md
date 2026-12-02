@@ -45,6 +45,31 @@ The collector is a manual, one-shot adapter for the official roundup page. It ch
 
 A 2026 annual taxonomy and published ranking data must be verified against an official source before adding definitions or importing snapshots. Do not infer that a new annual list exists from the calendar year alone.
 
+### Private IMDb horror/thriller theme candidates
+
+The private `horror-high` and `thriller-high` lists use a separate monthly
+candidate workflow:
+
+- TMDB Discover supplies candidate movie IDs and genre membership (Horror 27,
+  Thriller 53); TMDB `external_ids` supplies exact IMDb title IDs.
+- IMDb's official `title.basics.tsv.gz` supplies movie type, year, and IMDb
+  genres. The private local ratings index supplies IMDb rating and vote count.
+- Eligibility is movie-only, IMDb rating >= 7.0, at least 25,000 IMDb votes,
+  required TMDB genre present, and Documentary excluded.
+- Candidate generation runs monthly inside the existing isolated IMDb updater
+  container, after that day's ratings refresh succeeds. It writes private CSVs,
+  a quality/checksum report, and a diff report under the data volume.
+- Candidate generation is never an import. A person must inspect both lists
+  and the quality report, set its approval flag, and explicitly invoke the
+  guarded pair importer. The importer verifies the approval date and CSV
+  checksums and commits both charts atomically.
+- The ratings and candidate files are personal, non-commercial IMDb-derived
+  data. Keep them private; never commit them or expose them through a public
+  service. TMDB attribution requirements continue to apply.
+
+This workflow does not restore any retired Douban endpoint and does not add a
+service or container. See [IMDb-THEME-CHARTS.md](IMDb-THEME-CHARTS.md).
+
 ## Retired sources: real-time popular and high-rated
 
 The former popular and high-rated collectors targeted Douban's undocumented `/j/search_subjects` endpoint for the `热门` and `豆瓣高分` tags. That endpoint is disallowed by the applicable robots.txt policy. The project stopped collection and removed both chart entries from the user-facing product.
@@ -74,7 +99,7 @@ Scout is an optional, external detailed-metadata source. MovieHub opens a staged
 - Do not scrape at high frequency, bypass login/challenges, rotate identities, or evade rate limits.
 - Do not commit scraped chart dumps, production databases, or copyrighted poster/data archives to Git.
 - New chart sources require a separate source/permission review, conservative pacing, clear attribution, validation, and a kill switch.
-- Chart collection is not scheduled by MovieHub. Collection, validation, and database import are separate deliberate operations.
+- Douban chart collection remains manual and is never scheduled. The private IMDb/TMDB theme-candidate workflow is the documented exception: candidate generation is scheduled monthly, while approval and database import remain deliberate manual operations.
 
 ## Import workflow
 

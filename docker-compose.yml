@@ -64,6 +64,7 @@ services:
       IMDB_UPDATE_CONFIG: /config/imdb-update.json
       IMDB_UPDATE_STATE: /data/imdb-update-state/state.json
       IMDB_RATINGS_INDEX_PATH: ${IMDB_RATINGS_INDEX_PATH:-}
+      TMDB_API_READ_TOKEN: ${TMDB_API_READ_TOKEN:-}
       LOG_LEVEL: INFO
     volumes:
       - ${MOVIEHUB_DATA_PATH:-/volume1/docker/moviehub/data}:/data

@@ -222,6 +222,8 @@ def build_candidates(
         for imdb_id, pair in resolved.items():
             if pair[0] < 0:
                 conflicts.add(imdb_id)
+            elif imdb_id in all_candidates and all_candidates[imdb_id][0] != pair[0]:
+                conflicts.add(imdb_id)
             else:
                 all_candidates[imdb_id] = pair
         quality[slug] = {
@@ -376,8 +378,29 @@ def build_candidates(
         ])
         (staging / "DIFF.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-        for filename in ("horror.csv", "thriller.csv", "review-report.json", "DIFF.md"):
-            os.replace(staging / filename, output_dir / filename)
+        filenames = ("horror.csv", "thriller.csv", "review-report.json", "DIFF.md")
+        backups = staging / "backups"
+        backups.mkdir()
+        existing = {
+            filename: output_dir / filename
+            for filename in filenames
+            if (output_dir / filename).exists()
+        }
+        for filename, target in existing.items():
+            shutil.copy2(target, backups / filename)
+        published: list[str] = []
+        try:
+            for filename in filenames:
+                os.replace(staging / filename, output_dir / filename)
+                published.append(filename)
+        except Exception:
+            for filename in reversed(published):
+                target = output_dir / filename
+                if filename in existing:
+                    os.replace(backups / filename, target)
+                else:
+                    target.unlink(missing_ok=True)
+            raise
     return report
 
 

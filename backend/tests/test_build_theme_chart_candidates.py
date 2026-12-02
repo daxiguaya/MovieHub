@@ -41,14 +41,18 @@ def test_candidate_builder_writes_unapproved_review_pair_without_database_writes
     monkeypatch.setattr(builder, "_load_ratings", lambda path, ids: ratings)
 
     output = tmp_path / "2026-12-01"
+    basics_file = tmp_path / "title.basics.tsv.gz"
+    basics_file.write_bytes(b"test-basics-source")
     report = builder.build_candidates(
         output, "2026-12-01", token="test-token",
         ratings_index=tmp_path / "private-ratings.sqlite3",
-        basics_path=tmp_path / "title.basics.tsv.gz",
+        basics_path=basics_file,
         max_pages=2,
     )
 
     assert report["approved"] is False
+    assert report["source"]["imdb_basics_cache_bytes"] == len(b"test-basics-source")
+    assert len(report["source"]["imdb_basics_cache_sha256"]) == 64
     assert report["quality"]["horror"]["eligible_candidates"] == 1
     assert report["quality"]["thriller"]["eligible_candidates"] == 1
     assert (output / "horror.csv").is_file()

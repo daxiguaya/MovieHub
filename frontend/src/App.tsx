@@ -468,7 +468,7 @@ function ExternalMovieCard({ item, localMovie }: { item: DiscoveryItem; localMov
   return (
     <article className="movie-card">
       <Link className="movie-poster" to={"/tmdb/" + item.media_type + "/" + item.provider_id}>
-        <span className="poster-badge">{item.media_type === "tv" ? "剧集" : "电影"}</span>
+        <span className="poster-badge">{item.is_adult ? "成人内容" : item.media_type === "tv" ? "剧集" : "电影"}</span>
         {!failed && poster ? (
           <img src={poster} alt={item.title} loading="lazy" onError={() => setFailed(true)} />
         ) : (

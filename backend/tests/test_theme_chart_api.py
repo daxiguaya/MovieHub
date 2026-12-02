@@ -11,10 +11,12 @@ def test_theme_chart_api_returns_snapshot_page_with_chinese_title(monkeypatch):
     monkeypatch.setattr(poster_cache_service, "clear_expired_cache", lambda: 0)
     monkeypatch.setattr(provider_response_cache, "clear_expired", lambda: 0)
     monkeypatch.setattr(provider_response_cache, "backup_daily", lambda *args, **kwargs: None)
+    monkeypatch.setattr(theme_charts.theme_chart_service, "get_movie_detail", lambda *args, **kwargs: None)
+    monkeypatch.setattr(theme_charts.theme_chart_service, "save_movie_detail", lambda *args, **kwargs: False)
     requested_languages = []
 
-    async def fake_tmdb_detail(endpoint, params=None, ttl=900):
-        requested_languages.append((endpoint, params))
+    async def fake_tmdb_detail(endpoint, params=None, ttl=900, include_overview=False):
+        requested_languages.append((endpoint, params, include_overview))
         return {
             "title": "中文译名",
             "original_title": "Original Title",
@@ -76,7 +78,11 @@ def test_theme_chart_api_returns_snapshot_page_with_chinese_title(monkeypatch):
     assert body["items"][0]["rank"] == 1
     assert body["items"][0]["is_adult"] is False
     assert body["items"][0]["poster_path"] == "/poster.jpg"
-    assert requested_languages == [("/movie/101", {"language": "zh-CN"})]
+    assert requested_languages == [(
+        "/movie/101",
+        {"language": "zh-CN", "append_to_response": "credits,external_ids"},
+        True,
+    )]
 
 
 def test_theme_chart_api_rejects_unknown_chart(monkeypatch):

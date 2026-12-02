@@ -16,6 +16,7 @@ from app.services.imdb_ids import is_valid_imdb_id
 from app.services.provider_cache import provider_response_cache
 from app.services.tmdb_client import DETAIL_TTL, GENRE_TTL, SEARCH_TTL, tmdb_client
 from app.services.imdb_rating_index import lookup_ratings
+from app.services import theme_chart_service
 
 def get_optional_db():
     """Provide local rating lookup when the private MovieHub DB is initialized."""
@@ -285,6 +286,34 @@ async def get_favorite_status(
     return {"is_favorite": local_saved or external_saved}
 
 
+async def _get_discovery_detail_payload(media_type: str, provider_id: int, language: str) -> dict:
+    """Prefer the bounded persistent detail cache for reviewed theme-chart movies."""
+    cached = None
+    if media_type == "movie":
+        cached = await asyncio.to_thread(
+            theme_chart_service.get_movie_detail, provider_id, language
+        )
+        if cached and cached["fresh"]:
+            return cached["payload"]
+    try:
+        payload = await tmdb_client.get_json(
+            f"/{media_type}/{provider_id}",
+            {"language": language, "append_to_response": "credits,external_ids"},
+            DETAIL_TTL,
+            include_overview=True,
+        )
+        if media_type == "movie":
+            await asyncio.to_thread(
+                theme_chart_service.save_movie_detail, provider_id, payload, language
+            )
+        return payload
+    except Exception:
+        if cached:
+            logger.info("Serving stale persisted theme detail for TMDB %s", provider_id)
+            return cached["payload"]
+        raise
+
+
 @router.get("/{media_type}/{provider_id}")
 @limiter.limit("30/minute")
 async def get_online_detail(
@@ -296,12 +325,7 @@ async def get_online_detail(
 ) -> dict:
     if provider_id < 1:
         raise HTTPException(status_code=422, detail="Invalid TMDB ID")
-    payload = await tmdb_client.get_json(
-        f"/{media_type}/{provider_id}",
-        {"language": language, "append_to_response": "credits,external_ids"},
-        DETAIL_TTL,
-        include_overview=True,
-    )
+    payload = await _get_discovery_detail_payload(media_type, provider_id, language)
     external_ids = payload.get("external_ids") or {}
     if not isinstance(external_ids, dict):
         external_ids = {}

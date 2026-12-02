@@ -379,20 +379,24 @@ function DiscoverySpotlight() {
       {loading ? <Loading label="正在加载恐怖与惊悚精选…" /> : lists.length === 0 ? (
         <div className="spotlight-fallback">专题数据暂时不可用，可进入全网搜索继续查找。</div>
       ) : (
-        <div className="spotlight-grid">
-          {lists.map((list) => (
-            <section className="spotlight-panel" key={list.key}>
-              <h3>{list.title}</h3>
-              {list.items.map((item) => (
-                <Link className="spotlight-item" key={item.media_type + ":" + item.provider_id} to={"/tmdb/" + item.media_type + "/" + item.provider_id}>
-                  {item.poster_path ? <img src={"https://image.tmdb.org/t/p/w92" + item.poster_path} alt="" loading="lazy" /> : <span className="spotlight-placeholder">MH</span>}
-                  <span className="spotlight-item-copy"><strong>{item.title}</strong><small>#{item.rank} · {item.year ?? "年份未知"} · IMDb ★ {item.imdb_rating?.toFixed(1) ?? "暂无评分"} · {item.imdb_rating_count?.toLocaleString() ?? "暂无投票人数"} 票</small></span>
-                </Link>
-              ))}
-              {list.items.length === 0 && <p className="spotlight-empty">暂无符合条件的作品</p>}
-              <Link className="spotlight-more" to={"/discover/" + list.key}>查看完整榜单 <span>→</span></Link>
-            </section>
-          ))}
+        <div className="spotlight-card-grid">
+          {lists.map((list) => list.items.map((item) => (
+            <Link className="spotlight-card" key={list.key + ":" + item.media_type + ":" + item.provider_id} to={"/tmdb/" + item.media_type + "/" + item.provider_id}>
+              <div className="spotlight-card-poster">
+                {item.poster_path ? <img src={"https://image.tmdb.org/t/p/w342" + item.poster_path} alt={item.title} loading="lazy" /> : <span className="spotlight-card-placeholder">MH</span>}
+                <span className={"spotlight-card-type " + (list.key === "horror-high" ? "is-horror" : "is-thriller")}>{list.key === "horror-high" ? "恐怖" : "惊悚"}</span>
+                <span className="spotlight-card-rank">#{item.rank}</span>
+              </div>
+              <div className="spotlight-card-copy">
+                <strong>{item.title}</strong>
+                <span>{item.year ?? "年份未知"} · IMDb ★ {item.imdb_rating?.toFixed(1) ?? "暂无评分"}</span>
+                <small>{item.imdb_rating_count?.toLocaleString() ?? "暂无投票人数"} 票</small>
+              </div>
+            </Link>
+          )))}
+        </div>
+        <div className="spotlight-footer">
+          {lists.map((list) => <Link className="spotlight-more" key={list.key} to={"/discover/" + list.key}>{list.title} · 查看完整榜单 <span>→</span></Link>)}
         </div>
       )}
       <p className="tmdb-attribution">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>

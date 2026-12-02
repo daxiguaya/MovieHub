@@ -85,12 +85,13 @@ def test_candidate_builder_rejects_empty_chart_pair(tmp_path, monkeypatch):
 def test_monthly_refresh_replaces_basics_only_after_full_validation(tmp_path, monkeypatch):
     import gzip
     import io
+    import random
 
     cache = tmp_path / "title.basics.tsv.gz"
     cache.write_bytes(b"old-known-good-cache" * 100)
     payload = gzip.compress(
         b"tconst\ttitleType\tprimaryTitle\tstartYear\tisAdult\tgenres\n"
-        + bytes(range(256)) * 16
+        + random.Random(7).randbytes(2048)
     )
 
     class Response(io.BytesIO):

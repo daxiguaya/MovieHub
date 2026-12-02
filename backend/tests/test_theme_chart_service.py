@@ -81,3 +81,45 @@ def test_import_rejects_threshold_or_genre_violations(tmp_path):
         assert "Documentary title rejected" in str(exc)
     else:
         raise AssertionError("Expected invalid horror genre to be rejected")
+
+
+
+def test_theme_movie_details_are_persisted_with_bounded_freshness(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "_database_path", lambda: tmp_path / "theme-charts.sqlite3")
+    source = tmp_path / "source"
+    source.mkdir()
+    _write_csv(source / "horror.csv", [
+        _row("tt0000001", 101, "Alpha", 2001, 27),
+    ])
+    _write_csv(source / "thriller.csv", [
+        _row("tt0000002", 102, "Beta", 2002, 53),
+    ])
+    service.import_snapshot(source, "2026-12-02")
+    detail = {
+        "id": 101,
+        "title": "阿尔法",
+        "original_title": "Alpha",
+        "overview": "A persisted synopsis.",
+        "poster_path": "/alpha.jpg",
+        "credits": {"crew": [{"job": "Director", "name": "Director A"}]},
+    }
+
+    assert service.save_movie_detail(101, detail) is True
+    cached = service.get_movie_detail(101)
+    assert cached is not None
+    assert cached["fresh"] is True
+    assert cached["payload"]["overview"] == "A persisted synopsis."
+    assert cached["payload"]["credits"]["crew"][0]["name"] == "Director A"
+    assert service.save_movie_detail(999, {"id": 999, "overview": "not a chart member"}) is False
+
+
+def test_theme_movie_detail_cache_expires_and_prunes(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "_database_path", lambda: tmp_path / "theme-charts.sqlite3")
+    source = tmp_path / "source"
+    source.mkdir()
+    _write_csv(source / "horror.csv", [_row("tt0000001", 101, "Alpha", 2001, 27)])
+    _write_csv(source / "thriller.csv", [_row("tt0000002", 102, "Beta", 2002, 53)])
+    service.import_snapshot(source, "2026-12-02")
+    service.save_movie_detail(101, {"id": 101, "title": "Alpha"})
+    monkeypatch.setattr(service.time, "time", lambda: 1_900_000_000)
+    assert service.get_movie_detail(101) is None

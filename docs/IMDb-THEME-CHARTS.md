@@ -58,6 +58,20 @@ This database is independent of `movies.db`, `imdb-ratings.sqlite3`, and the bou
 
 The existing `moviehub-imdb-updater` container also runs the monthly candidate builder; no additional service or container is introduced. Its schedule is controlled by the same mounted `config/imdb-update.json` file:
 
+For an existing NAS configuration, preserve the daily settings and add these monthly keys (the current NAS config without these keys leaves monthly generation disabled):
+
+```json
+{
+  "theme_charts_enabled": true,
+  "theme_charts_run_day": 1,
+  "theme_charts_run_at": "02:00",
+  "theme_charts_max_pages": 20,
+  "theme_charts_min_tmdb_votes": 1000,
+  "theme_charts_refresh_basics": true
+}
+```
+
+
 - Daily IMDb ratings/index refresh: `run_at` (default 00:00 Asia/Shanghai).
 - Monthly candidate generation: `theme_charts_run_day` and `theme_charts_run_at` (default day 1 at 02:00 Asia/Shanghai).
 - The monthly job runs only after the current day's IMDb refresh has succeeded.

@@ -34,24 +34,35 @@ async def get_theme_chart(
             theme_chart_service.get_page, slug, page, year, page_size
         )
 
-        async def attach_artwork(item: dict) -> None:
+        async def attach_artwork_and_localized_title(item: dict) -> None:
             provider_id = item.get("provider_id")
             if not isinstance(provider_id, int):
                 return
             try:
+                # The list snapshot preserves IMDb/TMDB identity and source titles.
+                # Resolve the display title from TMDB's Simplified Chinese detail
+                # response so cards use the same locale as the detail page.
                 metadata = await tmdb_client.get_json(
                     f"/movie/{provider_id}", {"language": "zh-CN"}, DETAIL_TTL
                 )
+                localized_title = metadata.get("title") or metadata.get("name")
+                if isinstance(localized_title, str) and localized_title.strip():
+                    item["title"] = localized_title.strip()[:256]
+                original_title = metadata.get("original_title") or metadata.get("original_name")
+                if isinstance(original_title, str) and original_title.strip():
+                    item["original_title"] = original_title.strip()[:256]
                 item["poster_path"] = metadata.get("poster_path")
                 item["backdrop_path"] = metadata.get("backdrop_path")
             except Exception as exc:
-                # Poster enrichment is optional; the chart remains usable offline.
+                # Artwork/title enrichment is optional; the chart remains usable offline.
                 logger.info(
-                    "Theme chart poster enrichment unavailable for TMDB %s: %s",
+                    "Theme chart TMDB enrichment unavailable for TMDB %s: %s",
                     provider_id, type(exc).__name__,
                 )
 
-        await asyncio.gather(*(attach_artwork(item) for item in payload["items"]))
+        await asyncio.gather(
+            *(attach_artwork_and_localized_title(item) for item in payload["items"])
+        )
         return payload
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Unknown theme chart") from exc

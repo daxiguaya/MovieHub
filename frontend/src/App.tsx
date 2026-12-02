@@ -351,7 +351,12 @@ function DiscoveryListPage() {
 }
 
 function DiscoverySpotlight() {
-  const [lists, setLists] = useState<{ key: string; title: string; items: ThemeChartItem[] }[]>([]);
+  const [lists, setLists] = useState<{
+    key: string;
+    title: string;
+    items: ThemeChartItem[];
+    featured: DiscoveryDetail | null;
+  }[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -360,12 +365,26 @@ function DiscoverySpotlight() {
     Promise.all(definitions.map(async ([key, definition]) => {
       try {
         const data = await api.themeChart(key, 1, undefined, 5);
-        return { key, title: definition.title, items: data.items.slice(0, 5) };
+        const items = data.items.slice(0, 5);
+        let featured: DiscoveryDetail | null = null;
+        if (items[0]) {
+          try {
+            featured = await api.discoveryDetail(items[0].media_type, items[0].provider_id);
+          } catch {
+            // The featured card remains useful with chart data if metadata is unavailable.
+          }
+        }
+        return { key, title: definition.title, items, featured };
       } catch {
         return null;
       }
     })).then((data) => {
-      if (active) setLists(data.filter((item): item is { key: string; title: string; items: ThemeChartItem[] } => item !== null));
+      if (active) setLists(data.filter((item): item is {
+        key: string;
+        title: string;
+        items: ThemeChartItem[];
+        featured: DiscoveryDetail | null;
+      } => item !== null));
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
@@ -380,33 +399,64 @@ function DiscoverySpotlight() {
         <div className="spotlight-fallback">专题数据暂时不可用，可进入全网搜索继续查找。</div>
       ) : (
         <div className="spotlight-panels">
-          {lists.map((list) => (
-            <section className="spotlight-panel" key={list.key}>
-              <div className="spotlight-panel-heading">
-                <div>
-                  <h3>{list.title}</h3>
-                  <span>{list.key === "horror-high" ? "HORROR" : "THRILLER"} · IMDb 高分精选</span>
+          {lists.map((list) => {
+            const featuredItem = list.items[0];
+            const directors = list.featured?.credits.crew
+              ?.filter((person) => person.job === "Director")
+              .slice(0, 2)
+              .map((person) => person.name) ?? [];
+            const genres = list.featured?.genres.slice(0, 3).map((genre) => genre.name) ?? [];
+            const overview = list.featured?.overview?.trim();
+
+            return (
+              <section className="spotlight-panel" key={list.key}>
+                <div className="spotlight-panel-heading">
+                  <div>
+                    <h3>{list.title}</h3>
+                    <span>{list.key === "horror-high" ? "HORROR" : "THRILLER"} · IMDb 高分精选</span>
+                  </div>
+                  <Link className="spotlight-panel-more" to={"/discover/" + list.key}>完整榜单 ↗</Link>
                 </div>
-                <Link className="spotlight-panel-more" to={"/discover/" + list.key}>完整榜单 ↗</Link>
-              </div>
-              <div className="spotlight-panel-list">
-                {list.items.map((item) => (
-                  <Link className="spotlight-card" key={list.key + ":" + item.media_type + ":" + item.provider_id} to={"/tmdb/" + item.media_type + "/" + item.provider_id}>
-                    <div className="spotlight-card-poster">
-                      {item.poster_path ? <img src={"https://image.tmdb.org/t/p/w342" + item.poster_path} alt={item.title} loading="lazy" /> : <span className="spotlight-card-placeholder">MH</span>}
+                {featuredItem && (
+                  <Link
+                    className="spotlight-featured-card"
+                    to={"/tmdb/" + featuredItem.media_type + "/" + featuredItem.provider_id}
+                  >
+                    <div className="spotlight-featured-poster">
+                      {featuredItem.poster_path
+                        ? <img src={"https://image.tmdb.org/t/p/w342" + featuredItem.poster_path} alt={featuredItem.title} loading="lazy" />
+                        : <span className="spotlight-card-placeholder">MH</span>}
                       <span className={"spotlight-card-type " + (list.key === "horror-high" ? "is-horror" : "is-thriller")}>{list.key === "horror-high" ? "恐怖" : "惊悚"}</span>
-                      <span className="spotlight-card-rank">#{item.rank}</span>
+                      <span className="spotlight-card-rank">TOP 1</span>
                     </div>
-                    <div className="spotlight-card-copy">
-                      <strong>{item.title}</strong>
-                      <span>{item.year ?? "年份未知"} · IMDb ★ {item.imdb_rating?.toFixed(1) ?? "暂无评分"}</span>
-                      <small>{item.imdb_rating_count?.toLocaleString() ?? "暂无投票人数"} 票</small>
+                    <div className="spotlight-featured-copy">
+                      <strong>{featuredItem.title}</strong>
+                      <span className="spotlight-featured-meta">{featuredItem.year ?? "年份未知"} · IMDb ★ {featuredItem.imdb_rating?.toFixed(1) ?? "暂无评分"}</span>
+                      <small>{featuredItem.imdb_rating_count?.toLocaleString() ?? "暂无投票人数"} 票</small>
+                      {genres.length > 0 && <span className="spotlight-featured-tags">{genres.join(" · ")}</span>}
+                      {overview && <p>{overview}</p>}
+                      {directors.length > 0 && <small className="spotlight-featured-director">导演：{directors.join("、")}</small>}
                     </div>
                   </Link>
-                ))}
-              </div>
-            </section>
-          ))}
+                )}
+                <div className="spotlight-panel-list">
+                  {list.items.slice(1).map((item) => (
+                    <Link className="spotlight-card" key={list.key + ":" + item.media_type + ":" + item.provider_id} to={"/tmdb/" + item.media_type + "/" + item.provider_id}>
+                      <div className="spotlight-card-poster">
+                        {item.poster_path ? <img src={"https://image.tmdb.org/t/p/w342" + item.poster_path} alt={item.title} loading="lazy" /> : <span className="spotlight-card-placeholder">MH</span>}
+                        <span className="spotlight-card-rank">#{item.rank}</span>
+                      </div>
+                      <div className="spotlight-card-copy">
+                        <strong>{item.title}</strong>
+                        <span>{item.year ?? "年份未知"} · IMDb ★ {item.imdb_rating?.toFixed(1) ?? "暂无评分"}</span>
+                        <small>{item.imdb_rating_count?.toLocaleString() ?? "暂无投票人数"} 票</small>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            );
+          })}
         </div>
       )}
       <p className="tmdb-attribution">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>

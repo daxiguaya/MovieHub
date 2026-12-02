@@ -331,7 +331,7 @@ def test_monthly_theme_candidate_schedule_defaults_are_safe(tmp_path, monkeypatc
     config = updater.load_config()
     assert config["theme_charts_enabled"] is False
     assert config["theme_charts_run_day"] == 1
-    assert config["theme_charts_run_at"] == "03:00"
+    assert config["theme_charts_run_at"] == "02:00"
     assert config["theme_charts_max_pages"] == 20
     assert config["theme_charts_refresh_basics"] is True
 

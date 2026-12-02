@@ -114,6 +114,17 @@ def _init_schema(connection: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS ix_theme_chart_items_snapshot
             ON theme_chart_items(snapshot_date, chart_slug, year);
+        CREATE TABLE IF NOT EXISTS theme_chart_movie_details (
+            tmdb_id INTEGER NOT NULL,
+            language TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            fetched_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            purge_at INTEGER NOT NULL,
+            PRIMARY KEY (tmdb_id, language)
+        );
+        CREATE INDEX IF NOT EXISTS ix_theme_chart_movie_details_purge
+            ON theme_chart_movie_details(purge_at);
         """
     )
 
@@ -238,6 +249,98 @@ def ensure_initialized() -> None:
         )
         LOG.info("Imported initial IMDb theme charts: %s", counts)
 
+
+
+
+DETAIL_FRESH_TTL = 30 * 24 * 60 * 60
+DETAIL_MAX_AGE = 180 * 24 * 60 * 60
+DETAIL_MAX_BYTES = 1024 * 1024
+
+
+def get_movie_detail(tmdb_id: int, language: str = "zh-CN") -> dict[str, Any] | None:
+    """Return persisted detail for a current theme-chart member.
+
+    Details are fresh for 30 days and retained for at most 180 days so a
+    temporary TMDB outage can use a bounded stale copy.
+    """
+    if not isinstance(tmdb_id, int) or tmdb_id < 1:
+        return None
+    now = int(time.time())
+    with _LOCK, _connect() as connection:
+        _init_schema(connection)
+        member = connection.execute(
+            "SELECT 1 FROM theme_chart_items WHERE tmdb_id=? LIMIT 1",
+            (tmdb_id,),
+        ).fetchone()
+        if member is None:
+            return None
+        row = connection.execute(
+            """SELECT payload_json, fetched_at, expires_at, purge_at
+               FROM theme_chart_movie_details WHERE tmdb_id=? AND language=?""",
+            (tmdb_id, language),
+        ).fetchone()
+        if row is None:
+            return None
+        if int(row["purge_at"]) <= now:
+            connection.execute(
+                "DELETE FROM theme_chart_movie_details WHERE tmdb_id=? AND language=?",
+                (tmdb_id, language),
+            )
+            return None
+        try:
+            payload = json.loads(row["payload_json"])
+        except (TypeError, json.JSONDecodeError):
+            connection.execute(
+                "DELETE FROM theme_chart_movie_details WHERE tmdb_id=? AND language=?",
+                (tmdb_id, language),
+            )
+            return None
+        if not isinstance(payload, dict):
+            return None
+        return {
+            "payload": payload,
+            "fresh": int(row["expires_at"]) > now,
+            "fetched_at": int(row["fetched_at"]),
+            "expires_at": int(row["expires_at"]),
+        }
+
+
+def save_movie_detail(tmdb_id: int, payload: dict[str, Any], language: str = "zh-CN") -> bool:
+    """Persist TMDB detail only for reviewed theme-chart members."""
+    if not isinstance(tmdb_id, int) or tmdb_id < 1 or not isinstance(payload, dict):
+        return False
+    if int(payload.get("id") or 0) != tmdb_id:
+        return False
+    serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if len(serialized.encode("utf-8")) > DETAIL_MAX_BYTES:
+        LOG.info("Skipping oversized theme detail payload for TMDB %s", tmdb_id)
+        return False
+    now = int(time.time())
+    with _LOCK, _connect() as connection:
+        _init_schema(connection)
+        member = connection.execute(
+            "SELECT 1 FROM theme_chart_items WHERE tmdb_id=? LIMIT 1",
+            (tmdb_id,),
+        ).fetchone()
+        if member is None:
+            return False
+        connection.execute(
+            """INSERT INTO theme_chart_movie_details
+               (tmdb_id, language, payload_json, fetched_at, expires_at, purge_at)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(tmdb_id, language) DO UPDATE SET
+                 payload_json=excluded.payload_json,
+                 fetched_at=excluded.fetched_at,
+                 expires_at=excluded.expires_at,
+                 purge_at=excluded.purge_at""",
+            (tmdb_id, language, serialized, now,
+             now + DETAIL_FRESH_TTL, now + DETAIL_MAX_AGE),
+        )
+        connection.execute(
+            "DELETE FROM theme_chart_movie_details WHERE purge_at<=?",
+            (now,),
+        )
+    return True
 
 def get_page(slug: str, page: int = 1, year: int | None = None, page_size: int = 24) -> dict[str, Any]:
     if slug not in CHARTS:

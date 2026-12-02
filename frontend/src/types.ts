@@ -159,3 +159,26 @@ export interface DiscoveryDetail extends DiscoveryItem {
   external_ids: { imdb_id?: string; tvdb_id?: number };
   attribution: string;
 }
+
+
+export interface ThemeChartItem extends DiscoveryItem {
+  rank: number;
+  is_adult: boolean;
+}
+
+export interface ThemeChartResponse {
+  provider: "tmdb";
+  chart: {
+    slug: string;
+    title: string;
+    snapshot_date: string;
+    membership_policy: "monthly_snapshot";
+    rating_source: "IMDb";
+  };
+  page: number;
+  page_size: number;
+  total_pages: number;
+  total_results: number;
+  items: ThemeChartItem[];
+  attribution: string;
+}

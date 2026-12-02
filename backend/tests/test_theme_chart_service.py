@@ -68,11 +68,9 @@ def test_imported_theme_charts_use_current_local_imdb_ratings(tmp_path, monkeypa
 def test_import_rejects_threshold_or_genre_violations(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
-    _write_csv(source / "horror.csv", [
-        _row("tt0000001", 101, "Documentary title", 2001, 27),
-    ])
-    horror_rows = (source / "horror.csv").read_text(encoding="utf-8").replace("[27]", "[27, 99]")
-    (source / "horror.csv").write_text(horror_rows, encoding="utf-8")
+    documentary = _row("tt0000001", 101, "Documentary title", 2001, 27)
+    documentary["tmdb_genre_ids"] = "[27, 99]"
+    _write_csv(source / "horror.csv", [documentary])
     _write_csv(source / "thriller.csv", [
         _row("tt0000002", 102, "Valid thriller", 2002, 53),
     ])

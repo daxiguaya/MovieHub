@@ -143,16 +143,21 @@ def _load_mapping_cache(path: Path) -> dict[str, Any]:
         return {"version": MAPPING_CACHE_VERSION, "entries": {}}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-        if payload.get("version") != MAPPING_CACHE_VERSION or not isinstance(payload.get("entries"), dict):
+        if not isinstance(payload, dict) or payload.get("version") != MAPPING_CACHE_VERSION or not isinstance(payload.get("entries"), dict):
             return {"version": MAPPING_CACHE_VERSION, "entries": {}}
         entries = {}
         for imdb_id, entry in payload["entries"].items():
+            movie = entry.get("movie") if isinstance(entry, dict) else None
+            tmdb_id = entry.get("tmdb_id") if isinstance(entry, dict) else None
+            genre_ids = movie.get("genre_ids") if isinstance(movie, dict) else None
             if (
                 isinstance(imdb_id, str) and imdb_id.startswith("tt")
                 and isinstance(entry, dict)
-                and isinstance(entry.get("tmdb_id"), int)
+                and isinstance(tmdb_id, int) and not isinstance(tmdb_id, bool)
                 and isinstance(entry.get("cached_at"), str)
-                and isinstance(entry.get("movie"), dict)
+                and isinstance(movie, dict) and movie.get("id") == tmdb_id
+                and isinstance(genre_ids, list)
+                and all(isinstance(genre_id, int) and not isinstance(genre_id, bool) for genre_id in genre_ids)
             ):
                 entries[imdb_id] = entry
         return {"version": MAPPING_CACHE_VERSION, "entries": entries}
@@ -177,7 +182,8 @@ def _fresh_cache_entry(entry: dict[str, Any], now: datetime) -> bool:
         cached_at = datetime.fromisoformat(entry["cached_at"])
         if cached_at.tzinfo is None:
             cached_at = cached_at.replace(tzinfo=timezone.utc)
-        return now - cached_at <= timedelta(days=MAPPING_CACHE_TTL_DAYS)
+        age = now - cached_at
+        return timedelta(0) <= age <= timedelta(days=MAPPING_CACHE_TTL_DAYS)
     except (KeyError, TypeError, ValueError):
         return False
 

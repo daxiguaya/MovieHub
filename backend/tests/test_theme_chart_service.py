@@ -69,8 +69,10 @@ def test_import_rejects_threshold_or_genre_violations(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     _write_csv(source / "horror.csv", [
-        _row("tt0000001", 101, "Wrong genre", 2001, 53),
+        _row("tt0000001", 101, "Documentary title", 2001, 27),
     ])
+    horror_rows = (source / "horror.csv").read_text(encoding="utf-8").replace("[27]", "[27, 99]")
+    (source / "horror.csv").write_text(horror_rows, encoding="utf-8")
     _write_csv(source / "thriller.csv", [
         _row("tt0000002", 102, "Valid thriller", 2002, 53),
     ])
@@ -78,6 +80,6 @@ def test_import_rejects_threshold_or_genre_violations(tmp_path):
     try:
         service.import_snapshot(source, "2026-12-02")
     except ValueError as exc:
-        assert "TMDB genre 27 missing" in str(exc)
+        assert "Documentary title rejected" in str(exc)
     else:
         raise AssertionError("Expected invalid horror genre to be rejected")

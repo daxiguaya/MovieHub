@@ -26,10 +26,11 @@ async function installDiscoveryApi(page) {
       body: JSON.stringify({ xiaoyaSearchBaseUrl: "" })
     })
   );
-  await page.route("**/api/discovery/discover**", async (route) => {
+  await page.route("**/api/theme-charts/**", async (route) => {
     const url = new URL(route.request().url());
     requests.push(url.search);
     const year = url.searchParams.get("year");
+    const slug = url.pathname.split("/").pop() || "horror-high";
     const items = year === "2000"
       ? [discoveryItem(2000, "千禧年恐怖片", 2000)]
       : year === "2020"
@@ -41,11 +42,25 @@ async function installDiscoveryApi(page) {
     return route.fulfill({
       json: {
         provider: "tmdb",
-        media_type: "movie",
+        chart: {
+          slug,
+          title: slug === "horror-high" ? "恐怖片高分榜" : "惊悚片高分榜",
+          snapshot_date: "2026-12-02",
+          membership_policy: "monthly_snapshot",
+          rating_source: "IMDb"
+        },
         page: Number(url.searchParams.get("page") || 1),
+        page_size: 24,
         total_pages: 1,
         total_results: items.length,
-        items,
+        items: items.map((item, index) => ({
+          ...item,
+          imdb_id: "tt000000" + (index + 1),
+          imdb_rating: 8.1,
+          imdb_rating_count: 30000,
+          rank: index + 1,
+          is_adult: false
+        })),
         attribution: "TMDB"
       }
     });

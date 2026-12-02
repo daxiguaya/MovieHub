@@ -34,31 +34,50 @@ async def get_theme_chart(
             theme_chart_service.get_page, slug, page, year, page_size
         )
 
+        detail_semaphore = asyncio.Semaphore(4)
+
         async def attach_artwork_and_localized_title(item: dict) -> None:
             provider_id = item.get("provider_id")
             if not isinstance(provider_id, int):
                 return
-            try:
-                # The list snapshot preserves IMDb/TMDB identity and source titles.
-                # Resolve the display title from TMDB's Simplified Chinese detail
-                # response so cards use the same locale as the detail page.
-                metadata = await tmdb_client.get_json(
-                    f"/movie/{provider_id}", {"language": "zh-CN"}, DETAIL_TTL
-                )
-                localized_title = metadata.get("title") or metadata.get("name")
-                if isinstance(localized_title, str) and localized_title.strip():
-                    item["title"] = localized_title.strip()[:256]
-                original_title = metadata.get("original_title") or metadata.get("original_name")
-                if isinstance(original_title, str) and original_title.strip():
-                    item["original_title"] = original_title.strip()[:256]
-                item["poster_path"] = metadata.get("poster_path")
-                item["backdrop_path"] = metadata.get("backdrop_path")
-            except Exception as exc:
-                # Artwork/title enrichment is optional; the chart remains usable offline.
-                logger.info(
-                    "Theme chart TMDB enrichment unavailable for TMDB %s: %s",
-                    provider_id, type(exc).__name__,
-                )
+            cached = await asyncio.to_thread(
+                theme_chart_service.get_movie_detail, provider_id, "zh-CN"
+            )
+            metadata = cached["payload"] if cached and cached["fresh"] else None
+            if metadata is None:
+                try:
+                    async with detail_semaphore:
+                        metadata = await tmdb_client.get_json(
+                            f"/movie/{provider_id}",
+                            {"language": "zh-CN", "append_to_response": "credits,external_ids"},
+                            DETAIL_TTL,
+                            include_overview=True,
+                        )
+                    await asyncio.to_thread(
+                        theme_chart_service.save_movie_detail, provider_id, metadata, "zh-CN"
+                    )
+                except Exception as exc:
+                    # A bounded stale detail keeps cards usable during a TMDB outage.
+                    metadata = cached["payload"] if cached else None
+                    logger.info(
+                        "Theme chart TMDB enrichment unavailable for TMDB %s: %s",
+                        provider_id, type(exc).__name__,
+                    )
+            if not isinstance(metadata, dict):
+                return
+            localized_title = metadata.get("title") or metadata.get("name")
+            if isinstance(localized_title, str) and localized_title.strip():
+                item["title"] = localized_title.strip()[:256]
+            original_title = metadata.get("original_title") or metadata.get("original_name")
+            if isinstance(original_title, str) and original_title.strip():
+                item["original_title"] = original_title.strip()[:256]
+            item["poster_path"] = metadata.get("poster_path")
+            item["backdrop_path"] = metadata.get("backdrop_path")
+            item["overview"] = metadata.get("overview") or None
+            item["release_date"] = metadata.get("release_date") or None
+            item["runtime"] = metadata.get("runtime")
+            item["genres"] = metadata.get("genres") or []
+            item["credits"] = metadata.get("credits") or {}
 
         await asyncio.gather(
             *(attach_artwork_and_localized_title(item) for item in payload["items"])

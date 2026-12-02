@@ -7,12 +7,20 @@ from app.services.poster_service import poster_cache_service
 from app.services.provider_cache import provider_response_cache
 
 
-def test_theme_chart_api_returns_snapshot_page(monkeypatch):
+def test_theme_chart_api_returns_snapshot_page_with_chinese_title(monkeypatch):
     monkeypatch.setattr(poster_cache_service, "clear_expired_cache", lambda: 0)
     monkeypatch.setattr(provider_response_cache, "clear_expired", lambda: 0)
     monkeypatch.setattr(provider_response_cache, "backup_daily", lambda *args, **kwargs: None)
+    requested_languages = []
+
     async def fake_tmdb_detail(endpoint, params=None, ttl=900):
-        return {"poster_path": "/poster.jpg", "backdrop_path": "/backdrop.jpg"}
+        requested_languages.append((endpoint, params))
+        return {
+            "title": "中文译名",
+            "original_title": "Original Title",
+            "poster_path": "/poster.jpg",
+            "backdrop_path": "/backdrop.jpg",
+        }
 
     monkeypatch.setattr(theme_charts.tmdb_client, "get_json", fake_tmdb_detail)
     monkeypatch.setattr(
@@ -35,8 +43,8 @@ def test_theme_chart_api_returns_snapshot_page(monkeypatch):
                 "provider": "tmdb",
                 "provider_id": 101,
                 "media_type": "movie",
-                "title": "Example",
-                "original_title": "Example",
+                "title": "English Snapshot Title",
+                "original_title": "English Snapshot Title",
                 "year": year or 2001,
                 "rating": None,
                 "rating_count": 0,
@@ -62,10 +70,13 @@ def test_theme_chart_api_returns_snapshot_page(monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert body["chart"]["snapshot_date"] == "2026-12-02"
+    assert body["items"][0]["title"] == "中文译名"
+    assert body["items"][0]["original_title"] == "Original Title"
     assert body["items"][0]["imdb_rating"] == 8.1
     assert body["items"][0]["rank"] == 1
     assert body["items"][0]["is_adult"] is False
     assert body["items"][0]["poster_path"] == "/poster.jpg"
+    assert requested_languages == [("/movie/101", {"language": "zh-CN"})]
 
 
 def test_theme_chart_api_rejects_unknown_chart(monkeypatch):

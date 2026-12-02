@@ -75,3 +75,63 @@ def test_candidate_builder_rejects_empty_chart_pair(tmp_path, monkeypatch):
             ratings_index=tmp_path / "private-ratings.sqlite3",
             basics_path=tmp_path / "title.basics.tsv.gz",
         )
+
+
+
+def test_monthly_refresh_replaces_basics_only_after_full_validation(tmp_path, monkeypatch):
+    import gzip
+    import io
+
+    cache = tmp_path / "title.basics.tsv.gz"
+    cache.write_bytes(b"old-known-good-cache" * 100)
+    payload = gzip.compress(
+        b"tconst\\ttitleType\\tprimaryTitle\\tstartYear\\tisAdult\\tgenres\\n"
+        + (b"tt0000001\\tmovie\\tExample\\t2000\\t0\\tHorror\\n" * 100)
+    )
+
+    class Response(io.BytesIO):
+        pass
+
+    monkeypatch.setattr(builder.urllib.request, "urlopen", lambda *args, **kwargs: Response(payload))
+    result = builder._download_basics(cache, refresh=True)
+
+    assert result == cache
+    assert gzip.open(cache, "rt", encoding="utf-8").readline().startswith("tconst\\ttitleType")
+    assert not cache.with_suffix(cache.suffix + ".part").exists()
+
+
+def test_monthly_refresh_failure_preserves_previous_basics_cache(tmp_path, monkeypatch):
+    cache = tmp_path / "title.basics.tsv.gz"
+    original = b"previous-good-cache" * 100
+    cache.write_bytes(original)
+
+    def fail_download(*args, **kwargs):
+        raise OSError("simulated IMDb dataset outage")
+
+    monkeypatch.setattr(builder.urllib.request, "urlopen", fail_download)
+    import pytest
+    with pytest.raises(OSError, match="dataset outage"):
+        builder._download_basics(cache, refresh=True)
+
+    assert cache.read_bytes() == original
+    assert not cache.with_suffix(cache.suffix + ".part").exists()
+
+
+def test_refresh_basics_flag_is_forwarded_to_downloader(tmp_path, monkeypatch):
+    cache = tmp_path / "cache" / "title.basics.tsv.gz"
+    calls = []
+    monkeypatch.setattr(builder, "_download_basics", lambda path, refresh=False: (
+        calls.append((path, refresh)) or tmp_path / "supplied-basics.tsv.gz"
+    ))
+    monkeypatch.setattr(builder, "_discover_candidates", lambda *args: {})
+    monkeypatch.setattr(builder, "_resolve_imdb_ids", lambda token, candidates: ({}, []))
+    monkeypatch.setattr(builder, "_load_basics", lambda path, ids: {})
+    monkeypatch.setattr(builder, "_load_ratings", lambda path, ids: {})
+    import pytest
+    with pytest.raises(ValueError, match="empty"):
+        builder.build_candidates(
+            tmp_path / "2026-12-01", "2026-12-01", token="test-token",
+            ratings_index=tmp_path / "private-ratings.sqlite3",
+            refresh_basics=True,
+        )
+    assert calls and calls[0][1] is True

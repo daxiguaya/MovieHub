@@ -359,7 +359,7 @@ function DiscoverySpotlight() {
     const definitions = Object.entries(DISCOVERY_LISTS);
     Promise.all(definitions.map(async ([key, definition]) => {
       try {
-        const data = await api.themeChart(key, 1);
+        const data = await api.themeChart(key, 1, undefined, 5);
         return { key, title: definition.title, items: data.items.slice(0, 5) };
       } catch {
         return null;

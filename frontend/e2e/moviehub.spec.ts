@@ -70,6 +70,27 @@ async function installApiFixtures(page) {
     if (path === "/api/discovery/genres" && method === "GET") {
       return route.fulfill({ json: { provider: "tmdb", media_type: "movie", genres: [{ id: 878, name: "科幻" }] } });
     }
+    if (path.startsWith("/api/theme-charts/") && method === "GET") {
+      const slug = path.split("/").pop() ?? "horror-high";
+      return route.fulfill({
+        json: {
+          provider: "tmdb",
+          chart: {
+            slug,
+            title: slug === "horror-high" ? "恐怖片高分榜" : "惊悚片高分榜",
+            snapshot_date: "2026-12-02",
+            membership_policy: "monthly_snapshot",
+            rating_source: "IMDb"
+          },
+          page: Number(url.searchParams.get("page") ?? "1"),
+          page_size: 5,
+          total_pages: 1,
+          total_results: 0,
+          items: [],
+          attribution: "TMDB"
+        }
+      });
+    }
     if (path === "/api/discovery/search" && method === "GET") {
       return route.fulfill({
         json: { provider: "tmdb", query: url.searchParams.get("q"), page: 1, total_pages: 1,
@@ -163,32 +184,58 @@ test("opens a chart and navigates from its ranked item to movie details", async 
   await expect(page.getByText("A journey through space and time.")).toBeVisible();
 });
 
-test("shows prominent horror and thriller lists and loads their pages on demand", async ({ page }) => {
+test("shows the two IMDb horror and thriller charts and loads pages on demand", async ({ page }) => {
   const requestedPages: string[] = [];
-  await page.route("**/api/discovery/discover**", async (route) => {
+  await page.route("**/api/theme-charts/**", async (route) => {
     const url = new URL(route.request().url());
-    requestedPages.push(url.searchParams.get("page") ?? "1");
+    const slug = url.pathname.split("/").pop() || "horror-high";
     const requestedPage = Number(url.searchParams.get("page") ?? "1");
+    requestedPages.push(slug + ":" + requestedPage);
+    const item = {
+      ...discoveryItem,
+      provider_id: 9000 + requestedPage,
+      title: requestedPage === 1 ? "恐怖榜单首屏作品" : "恐怖榜单第二页作品",
+      imdb_id: "tt000000" + requestedPage,
+      imdb_rating: 8.2,
+      imdb_rating_count: 45000,
+      rank: requestedPage,
+      is_adult: false
+    };
     await route.fulfill({
-      json: { provider: "tmdb", media_type: "movie", page: requestedPage, total_pages: 2,
-        total_results: 25, items: [{ ...discoveryItem, provider_id: 9000 + requestedPage,
-          title: requestedPage === 1 ? "恐怖榜单首屏作品" : "恐怖榜单第二页作品" }], attribution: "TMDB" }
+      json: {
+        provider: "tmdb",
+        chart: {
+          slug,
+          title: slug === "horror-high" ? "恐怖片高分榜" : "惊悚片高分榜",
+          snapshot_date: "2026-12-02",
+          membership_policy: "monthly_snapshot",
+          rating_source: "IMDb"
+        },
+        page: requestedPage,
+        page_size: 24,
+        total_pages: 2,
+        total_results: 25,
+        items: [item],
+        attribution: "TMDB"
+      }
     });
   });
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "恐怖与惊悚专题" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "恐怖片高分榜" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "惊悚片冷门佳作" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "惊悚片高分榜" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "恐怖片冷门佳作" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "惊悚片冷门佳作" })).toHaveCount(0);
   await page.getByRole("link", { name: "查看完整榜单" }).first().click();
 
   await expect(page.getByRole("heading", { name: "恐怖片高分榜" })).toBeVisible();
   await expect(page.getByRole("link", { name: "恐怖榜单首屏作品" }).first()).toBeVisible();
-  expect(requestedPages).not.toContain("2");
+  expect(requestedPages).not.toContain("horror-high:2");
 
   await page.getByRole("button", { name: "加载下一页" }).click();
   await expect(page.getByRole("link", { name: "恐怖榜单第二页作品" })).toBeVisible();
-  expect(requestedPages).toContain("2");
+  expect(requestedPages).toContain("horror-high:2");
 });
 
 test("searches by Chinese title and displays matching movie results", async ({ page }) => {

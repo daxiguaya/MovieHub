@@ -1,0 +1,84 @@
+"""API routing tests for private IMDb theme charts."""
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.routers import theme_charts
+from app.services.poster_service import poster_cache_service
+from app.services.provider_cache import provider_response_cache
+
+
+def test_theme_chart_api_returns_snapshot_page(monkeypatch):
+    monkeypatch.setattr(poster_cache_service, "clear_expired_cache", lambda: 0)
+    monkeypatch.setattr(provider_response_cache, "clear_expired", lambda: 0)
+    monkeypatch.setattr(provider_response_cache, "backup_daily", lambda *args, **kwargs: None)
+    async def fake_tmdb_detail(endpoint, params=None, ttl=900):
+        return {"poster_path": "/poster.jpg", "backdrop_path": "/backdrop.jpg"}
+
+    monkeypatch.setattr(theme_charts.tmdb_client, "get_json", fake_tmdb_detail)
+    monkeypatch.setattr(
+        theme_charts.theme_chart_service,
+        "get_page",
+        lambda slug, page, year, page_size: {
+            "provider": "tmdb",
+            "chart": {
+                "slug": slug,
+                "title": "恐怖片高分榜",
+                "snapshot_date": "2026-12-02",
+                "membership_policy": "monthly_snapshot",
+                "rating_source": "IMDb",
+            },
+            "page": page,
+            "page_size": page_size,
+            "total_pages": 1,
+            "total_results": 1,
+            "items": [{
+                "provider": "tmdb",
+                "provider_id": 101,
+                "media_type": "movie",
+                "title": "Example",
+                "original_title": "Example",
+                "year": year or 2001,
+                "rating": None,
+                "rating_count": 0,
+                "poster_path": None,
+                "backdrop_path": None,
+                "genre_ids": [27],
+                "imdb_id": "tt0000001",
+                "imdb_rating": 8.1,
+                "imdb_rating_count": 50000,
+                "rank": 1,
+                "is_adult": False,
+            }],
+            "attribution": "TMDB",
+        },
+    )
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/theme-charts/horror-high",
+            params={"page": 1, "year": 2001},
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["chart"]["snapshot_date"] == "2026-12-02"
+    assert body["items"][0]["imdb_rating"] == 8.1
+    assert body["items"][0]["rank"] == 1
+    assert body["items"][0]["is_adult"] is False
+    assert body["items"][0]["poster_path"] == "/poster.jpg"
+
+
+def test_theme_chart_api_rejects_unknown_chart(monkeypatch):
+    monkeypatch.setattr(poster_cache_service, "clear_expired_cache", lambda: 0)
+    monkeypatch.setattr(provider_response_cache, "clear_expired", lambda: 0)
+    monkeypatch.setattr(provider_response_cache, "backup_daily", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        theme_charts.theme_chart_service,
+        "get_page",
+        lambda *args: (_ for _ in ()).throw(KeyError("not-a-chart")),
+    )
+
+    with TestClient(app) as client:
+        response = client.get("/api/theme-charts/not-a-chart")
+
+    assert response.status_code == 404

@@ -9,7 +9,8 @@ import type {
   ExternalFavorite,
   Favorite,
   MovieDetail,
-  MoviesResponse
+  MoviesResponse,
+  ThemeChartResponse
 } from "./types";
 import { appPath } from "./paths";
 
@@ -104,6 +105,13 @@ export const api = {
     request<{ provider: string; regions: { code: string; name: string }[] }>("/discovery/regions"),
   discoveryDiscover: (params: URLSearchParams) =>
     request<DiscoverySearchResponse>("/discovery/discover?" + params.toString()),
+  themeChart: (slug: string, page = 1, year?: number, limit = 24) => {
+    const params = new URLSearchParams({ page: String(page), page_size: String(limit) });
+    if (year) params.set("year", String(year));
+    return request<ThemeChartResponse>(
+      "/theme-charts/" + encodeURIComponent(slug) + "?" + params.toString()
+    );
+  },
   discoveryDetail: (mediaType: "movie" | "tv", providerId: number) =>
     request<DiscoveryDetail>("/discovery/" + mediaType + "/" + providerId),
   externalFavorites: () => request<ExternalFavorite[]>("/favorites/external"),

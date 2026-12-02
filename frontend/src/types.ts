@@ -125,6 +125,7 @@ export interface DiscoveryItem {
   imdb_id?: string | null;
   imdb_rating?: number | null;
   imdb_rating_count?: number | null;
+  is_adult?: boolean;
 }
 
 export interface DiscoverySearchResponse {
@@ -157,5 +158,28 @@ export interface DiscoveryDetail extends DiscoveryItem {
   number_of_episodes: number | null;
   credits: { crew?: { id: number; name: string; job: string }[]; cast?: { id: number; name: string; character: string }[] };
   external_ids: { imdb_id?: string; tvdb_id?: number };
+  attribution: string;
+}
+
+
+export interface ThemeChartItem extends DiscoveryItem {
+  rank: number;
+  is_adult: boolean;
+}
+
+export interface ThemeChartResponse {
+  provider: "tmdb";
+  chart: {
+    slug: string;
+    title: string;
+    snapshot_date: string;
+    membership_policy: "monthly_snapshot";
+    rating_source: "IMDb";
+  };
+  page: number;
+  page_size: number;
+  total_pages: number;
+  total_results: number;
+  items: ThemeChartItem[];
   attribution: string;
 }

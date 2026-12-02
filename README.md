@@ -15,7 +15,7 @@ MovieHub is a self-hosted, single-user movie and TV discovery application with c
 - **IMDb dataset updater:** configured for daily 00:00 Asia/Shanghai update and auto-apply.
 - **Retired charts:** Douban real-time popular and high-rated charts are not current product features. Their collection endpoints were disallowed by robots.txt; collection was stopped and the UI entries removed.
 
-See [Project status](docs/PROJECT-STATUS.md) for the verified production snapshot and [Development progress](docs/DEVELOPMENT-PROGRESS.md) for historical milestones. MovieHub is in maintenance mode; new collection sources or product features require a separate review.
+See [Project status](docs/PROJECT-STATUS.md) for the verified production snapshot, [IMDb theme charts](docs/IMDb-THEME-CHARTS.md) for the private horror/thriller chart rules and import workflow, and [Development progress](docs/DEVELOPMENT-PROGRESS.md) for historical milestones. MovieHub is in maintenance mode; new collection sources or product features require a separate review.
 
 ## Features
 
@@ -24,6 +24,7 @@ See [Project status](docs/PROJECT-STATUS.md) for the verified production snapsho
 - Search the local catalogue by title/original title and filter by media type, year, rating, genres, and regions.
 - View movie and TV details, available metadata, posters, and source identifiers.
 - Discover additional titles through the TMDB-backed online discovery API.
+- Browse private IMDb-ranked horror and thriller monthly snapshots, stored separately from the movie catalogue.
 - Keep local catalogue favorites and online-discovery favorites in one favorites experience. Favorite records remain stored by their respective backend mechanisms; deletion is linked across sources when a verified identity match exists.
 - Open a configured Xiaoya search page for a title. MovieHub does not download or play media.
 - Keep provider-specific source fields distinct. The current movie-rating display uses IMDb ratings; TMDB is used for metadata and discovery.
@@ -39,6 +40,7 @@ Availability depends on imported data and provider access. A chart definition al
 | Database | Application-owned SQLite database; explicit initialization and numbered migrations |
 | Metadata | TMDB API, locally stored source-specific fields, and field-level provenance |
 | IMDb ratings | Official IMDb non-commercial dataset workflow; separate rating columns and local index |
+| IMDb theme charts | Private monthly membership snapshots in a dedicated SQLite database; current ranking from the local IMDb index |
 | Reverse proxy | Existing Nginx Proxy Manager (NPM) |
 | Runtime | Docker Compose |
 

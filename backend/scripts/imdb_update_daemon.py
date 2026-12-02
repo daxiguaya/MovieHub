@@ -44,7 +44,7 @@ def load_config() -> dict:
         "retry_minutes": 15,
         "theme_charts_enabled": False,
         "theme_charts_run_day": 1,
-        "theme_charts_run_at": "03:00",
+        "theme_charts_run_at": "02:00",
         "theme_charts_max_pages": 20,
         "theme_charts_min_tmdb_votes": 1000,
         "theme_charts_refresh_basics": True,

@@ -67,11 +67,11 @@ The importer validates the required columns, IMDb IDs, movie type, rating/vote t
 
 ## API
 
-`GET /api/theme-charts/horror-high?page=1`
+`GET /api/theme-charts/horror-high?page=1&page_size=24`
 
 `GET /api/theme-charts/thriller-high?page=1&year=2020`
 
-The response includes the monthly membership date, rank, TMDB identity, IMDb ID, current IMDb rating/vote count, and adult-content flag. The existing `/api/discovery/movie/{tmdb_id}` detail endpoint and external-favorites API remain the detail and save paths.
+The response includes the monthly membership date, rank, TMDB identity, IMDb ID, current IMDb rating/vote count, and adult-content flag. Poster/backdrop paths are lazily filled from TMDB for the visible page and stored in the existing bounded provider cache; this does not request or persist synopsis text. The existing `/api/discovery/movie/{tmdb_id}` detail endpoint and external-favorites API remain the detail and save paths.
 
 ## Privacy and source restrictions
 

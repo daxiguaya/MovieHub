@@ -75,11 +75,15 @@ For an existing NAS configuration, preserve the daily settings and add these mon
 - Daily IMDb ratings/index refresh: `run_at` (default 00:00 Asia/Shanghai).
 - Monthly candidate generation: `theme_charts_run_day` and `theme_charts_run_at` (default day 1 at 02:00 Asia/Shanghai).
 - The monthly job runs only after the current day's IMDb refresh has succeeded.
-- `theme_charts_max_pages` controls the number of TMDB Discover pages per genre (default 20); `theme_charts_min_tmdb_votes` is only a broad discovery prefilter.
+- `theme_charts_max_pages` and `theme_charts_min_tmdb_votes` are retained as deprecated compatibility settings; the IMDb-first builder does not use them to limit candidate coverage.
 - `theme_charts_refresh_basics` defaults to `true`: each monthly run downloads a fresh official `title.basics.tsv.gz` before candidate generation.
 - The Basics download is written to a temporary `.part` file, checked for the required TSV columns and full gzip/CRC integrity, and atomically replaces the previous cache only after validation. A failed download leaves the previous cache intact and the monthly run fails/retries rather than silently using stale metadata.
 
-For Horror (TMDB genre 27) and Thriller (genre 53), the builder obtains candidates from TMDB Discover, resolves exact IMDb IDs through TMDB `external_ids`, reads movie type/year/IMDb genres from IMDb's official `title.basics.tsv.gz`, and reads ratings/votes from the private local IMDb ratings index. It applies IMDb rating >= 7.0, votes >= 25,000, movie-only, and Documentary exclusion rules. It does not fuzzy-match titles.
+For Horror (TMDB genre 27) and Thriller (genre 53), IMDb defines the candidate universe: the builder first reads every row in the private local IMDb ratings index meeting rating >= 7.0 and votes >= 25,000, then scans the freshly downloaded official `title.basics.tsv.gz` for those IMDb IDs. Only `titleType == movie` entries are retained, and IMDb Documentary titles are excluded. IMDb Horror/Thriller genre tags are not required, because IMDb and TMDB genre taxonomies differ.
+
+Each remaining IMDb ID is resolved with TMDB `/find/{imdb_id}?external_source=imdb_id`. A mapping is accepted only when TMDB returns exactly one movie result; zero or multiple results are excluded. TMDB genre IDs classify the final charts, and TMDB Documentary (genre 99) is excluded. One title may appear in both charts. IMDb `isAdult=true` titles remain eligible and are marked in the CSV. Ordering is IMDb rating descending, vote count descending, then IMDb title ascending. No title fuzzy matching or TMDB Discover prefilter is used.
+
+The private mapping cache lives beside the Basics cache at `/data/discovery/theme-chart-candidates/.source-cache/imdb-tmdb-mappings-v1.json`. It stores only IMDb-ID-to-TMDB-ID mappings and the small TMDB movie metadata needed for chart classification, never ratings or source TSV data. Entries are reused for up to 45 days; expired or malformed entries are re-resolved by exact IMDb ID. IDs that no longer meet the IMDb ratings threshold are removed from the cache. Duplicate TMDB IDs mapped from multiple IMDb IDs are excluded together. The cache is private runtime data and must never be committed to GitHub.
 
 The private output is written under:
 

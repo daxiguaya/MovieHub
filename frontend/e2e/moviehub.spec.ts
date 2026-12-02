@@ -70,6 +70,25 @@ async function installApiFixtures(page) {
     if (path === "/api/discovery/genres" && method === "GET") {
       return route.fulfill({ json: { provider: "tmdb", media_type: "movie", genres: [{ id: 878, name: "科幻" }] } });
     }
+    if (path === "/api/discovery/movie/9001" && method === "GET") {
+      return route.fulfill({
+        json: {
+          ...discoveryItem,
+          overview: "A chilling story unfolds as the truth emerges.",
+          genres: [{ id: 27, name: "恐怖" }, { id: 53, name: "惊悚" }],
+          production_countries: [{ iso_3166_1: "US", name: "美国" }],
+          runtime: 110,
+          number_of_seasons: null,
+          number_of_episodes: null,
+          credits: {
+            crew: [{ id: 1, name: "测试导演", job: "Director" }],
+            cast: []
+          },
+          external_ids: { imdb_id: "tt00000001" },
+          attribution: "TMDB"
+        }
+      });
+    }
     if (path.startsWith("/api/theme-charts/") && method === "GET") {
       const slug = path.split("/").pop() ?? "horror-high";
       return route.fulfill({
@@ -224,8 +243,10 @@ test("shows the two IMDb horror and thriller charts and loads pages on demand", 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "恐怖与惊悚专题" })).toBeVisible();
   await expect(page.locator(".spotlight-panel")).toHaveCount(2);
-  await expect(page.locator("a.spotlight-card")).toHaveCount(2);
+  await expect(page.locator("a.spotlight-featured-card")).toHaveCount(2);
   await expect(page.locator(".spotlight-panel").filter({ hasText: "恐怖片高分榜" })).toHaveCount(1);
+  await expect(page.getByText("A chilling story unfolds as the truth emerges.")).toHaveCount(2);
+  await expect(page.getByText("导演：测试导演")).toHaveCount(2);
   await expect(page.locator(".spotlight-panel").filter({ hasText: "惊悚片高分榜" })).toHaveCount(1);
   await expect(page.locator(".spotlight-card-type.is-horror")).toContainText("恐怖");
   await expect(page.locator(".spotlight-card-type.is-thriller")).toContainText("惊悚");

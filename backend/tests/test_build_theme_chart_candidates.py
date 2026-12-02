@@ -128,7 +128,7 @@ def test_duplicate_tmdb_mapping_excludes_all_conflicting_imdb_ids(tmp_path, monk
     ratings_path = tmp_path / "ratings.sqlite3"
     _ratings_db(ratings_path, [
         ("tt0000001", 8.1, 50000), ("tt0000002", 8.2, 50000),
-        ("tt0000003", 8.3, 50000), ("tt0000004", 8.4, 50000),
+        ("tt0000003", 8.3, 50000), ("tt0000004", 8.4, 50000), ("tt0000005", 8.5, 50000),
     ])
     basics_path = tmp_path / "title.basics.tsv.gz"
     _basics_file(basics_path, [
@@ -136,15 +136,17 @@ def test_duplicate_tmdb_mapping_excludes_all_conflicting_imdb_ids(tmp_path, monk
         ("tt0000002", "movie", "B", "2002", "0", "Horror"),
         ("tt0000003", "movie", "C", "2003", "0", "Thriller"),
         ("tt0000004", "movie", "D", "2004", "0", "Thriller"),
+        ("tt0000005", "movie", "E", "2005", "0", "Horror"),
     ])
     resolved = {
         "tt0000001": (1, {"id": 1, "genre_ids": [27], "title": "A"}),
         "tt0000002": (1, {"id": 1, "genre_ids": [27], "title": "B"}),
         "tt0000003": (3, {"id": 3, "genre_ids": [53], "title": "C"}),
         "tt0000004": (4, {"id": 4, "genre_ids": [53], "title": "D"}),
+        "tt0000005": (5, {"id": 5, "genre_ids": [27], "title": "E"}),
     }
     monkeypatch.setattr(builder, "_resolve_all", lambda *args, **kwargs: (resolved, {
-        "cache_hits": 0, "resolved_via_find": 4, "unmatched_or_ambiguous": 0
+        "cache_hits": 0, "resolved_via_find": 5, "unmatched_or_ambiguous": 0
     }))
     output = tmp_path / "out"
     report = builder.build_candidates(
@@ -153,7 +155,7 @@ def test_duplicate_tmdb_mapping_excludes_all_conflicting_imdb_ids(tmp_path, monk
     )
     assert report["conflicting_tmdb_mappings_excluded"] == 2
     with (output / "horror.csv").open(encoding="utf-8", newline="") as handle:
-        assert [row["imdb_id"] for row in csv.DictReader(handle)] == []
+        assert [row["imdb_id"] for row in csv.DictReader(handle)] == ["tt0000005"]
 
 
 def test_candidate_builder_refuses_empty_chart_pair(tmp_path, monkeypatch):

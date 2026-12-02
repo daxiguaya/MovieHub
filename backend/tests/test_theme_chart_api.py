@@ -11,6 +11,8 @@ def test_theme_chart_api_returns_snapshot_page_with_chinese_title(monkeypatch):
     monkeypatch.setattr(poster_cache_service, "clear_expired_cache", lambda: 0)
     monkeypatch.setattr(provider_response_cache, "clear_expired", lambda: 0)
     monkeypatch.setattr(provider_response_cache, "backup_daily", lambda *args, **kwargs: None)
+    monkeypatch.setattr(theme_charts.theme_chart_service, "get_movie_detail", lambda *args, **kwargs: None)
+    monkeypatch.setattr(theme_charts.theme_chart_service, "save_movie_detail", lambda *args, **kwargs: False)
     requested_languages = []
 
     async def fake_tmdb_detail(endpoint, params=None, ttl=900):

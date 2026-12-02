@@ -132,3 +132,25 @@ def test_theme_movie_detail_cache_uses_stale_copy_then_prunes(tmp_path, monkeypa
 
     now[0] += service.DETAIL_MAX_AGE
     assert service.get_movie_detail(101) is None
+
+
+
+def test_monthly_snapshot_refreshes_details_and_prunes_removed_members(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "_database_path", lambda: tmp_path / "theme-charts.sqlite3")
+    source = tmp_path / "source"
+    source.mkdir()
+    _write_csv(source / "horror.csv", [_row("tt0000001", 101, "Alpha", 2001, 27)])
+    _write_csv(source / "thriller.csv", [_row("tt0000002", 102, "Beta", 2002, 53)])
+    service.import_snapshot(source, "2026-12-02")
+    assert service.save_movie_detail(101, {"id": 101, "title": "Old Alpha"})
+    assert service.save_movie_detail(102, {"id": 102, "title": "Old Beta"})
+
+    # The next monthly pair removes Alpha, keeps Beta and adds Gamma.
+    _write_csv(source / "horror.csv", [_row("tt0000003", 103, "Gamma", 2003, 27)])
+    _write_csv(source / "thriller.csv", [_row("tt0000002", 102, "Beta", 2002, 53)])
+    service.import_snapshot(source, "2027-01-02")
+
+    assert service.get_movie_detail(101) is None  # no longer in either latest chart
+    assert service.get_movie_detail(102) is None  # retained member, but monthly refresh required
+    assert service.get_movie_detail(103) is None  # new member gets lazy-loaded on demand
+    assert service.get_page("horror-high")["items"][0]["provider_id"] == 103

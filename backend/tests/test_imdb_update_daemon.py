@@ -1,6 +1,7 @@
 """Tests for the mounted-config IMDb updater."""
 import json
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -499,3 +500,11 @@ def test_monthly_theme_candidates_compare_against_last_published_not_blocked_can
 
     assert calls == [published]
     assert state["last_theme_published_date"] == "2026-12-01"
+
+
+def test_rollout_preserves_existing_runtime_config():
+    repository_root = Path(__file__).resolve().parents[2]
+    script = (repository_root / "deploy" / "rollout_online_discovery.sh").read_text(encoding="utf-8")
+    assert 'cp -p "$IMDB_CONFIG_PATH" "$BACKUP_PATH/online-discovery-rollout-$STAMP/imdb-update.json"' in script
+    assert 'cp -p "$ROLLBACK_CONFIG_BACKUP" "$IMDB_CONFIG_PATH"' in script
+    assert 'install -m 0644 "$IMDB_CONFIG_TEMPLATE" "$IMDB_CONFIG_PATH"' not in script

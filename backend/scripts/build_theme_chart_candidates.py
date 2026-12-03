@@ -320,7 +320,7 @@ def refresh_mapping_cache_batch(token: str, ratings_index: Path, cache_path: Pat
             if index % 25 == 0:
                 _save_mapping_cache(cache_path, entries)
                 changed = False
-            time.sleep(0.1)
+            time.sleep(0.3)
     except Exception:
         if changed:
             _save_mapping_cache(cache_path, entries)

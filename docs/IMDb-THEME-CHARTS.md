@@ -118,3 +118,32 @@ The response includes the monthly membership date, rank, TMDB identity, IMDb ID,
 ## Privacy and source restrictions
 
 IMDb-derived snapshots and ratings are private, non-commercial personal-use data. Do not commit the audit JSONL, CSVs, SQLite database, or derived membership data to the public repository. Keep the existing IMDb dataset terms and TMDB attribution requirements.
+
+
+## Daily IMDb→TMDB mapping cache maintenance
+
+The monthly candidate build still enforces the 45-day hard TTL: an expired or invalid
+mapping must be resolved again through the exact IMDb ID `/find` lookup, and a failed
+lookup fails the candidate build rather than silently accepting stale data.
+
+To avoid a large expiry wave every other month, the existing IMDb updater daemon also
+refreshes a bounded batch of the oldest cached mappings once per day. It reuses the
+same private `.source-cache/imdb-tmdb-mappings-v2.json` file and the existing ratings
+index; it does not add a container, scan/download IMDb Basics daily, discover new
+eligible IDs, approve candidates, or modify live chart snapshots. The monthly Basics
+refresh remains responsible for discovering the current eligible title set.
+
+Defaults are `theme_charts_mapping_refresh_at: "03:00"` and
+`theme_charts_mapping_refresh_batch_size: 100` in the configured timezone. The
+daily batch runs after the successful daily IMDb index check and skips the day on
+which the monthly candidate build has just refreshed the cache. It removes mappings
+whose IMDb IDs no longer meet the rating/vote thresholds, refreshes oldest entries
+first, and checkpoints completed lookups every 25 requests. A later API failure
+preserves completed work and is retried by the daemon. Monthly generation remains
+the final completeness gate: any still-expired mapping must be refreshed then, or
+the review generation fails closed.
+
+At the current roughly 3,000-title candidate scale, 100 lookups per day rotates the
+cache in about 30 days, leaving margin inside the 45-day hard TTL. If the eligible
+mapping set grows materially beyond 4,500 entries, increase the daily batch size
+before relying on the same refresh interval.

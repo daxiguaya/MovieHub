@@ -424,7 +424,7 @@ function DiscoverySpotlight() {
                   >
                     <div className="spotlight-featured-poster">
                       {featuredItem.poster_path
-                        ? <img src={"/api/theme-charts/" + featuredItem.provider_id + "/poster"} alt={featuredItem.title} loading="lazy" />
+                        ? <img src={appPath("api/theme-charts/" + featuredItem.provider_id + "/poster")} alt={featuredItem.title} loading="lazy" />
                         : <span className="spotlight-card-placeholder">MH</span>}
                       <span className={"spotlight-card-type " + (list.key === "horror-high" ? "is-horror" : "is-thriller")}>{list.key === "horror-high" ? "恐怖" : "惊悚"}</span>
                       <span className="spotlight-card-rank">TOP 1</span>
@@ -443,7 +443,7 @@ function DiscoverySpotlight() {
                   {list.items.slice(1).map((item) => (
                     <Link className="spotlight-card" key={list.key + ":" + item.media_type + ":" + item.provider_id} to={"/tmdb/" + item.media_type + "/" + item.provider_id}>
                       <div className="spotlight-card-poster">
-                        {item.poster_path ? <img src={"/api/theme-charts/" + item.provider_id + "/poster"} alt={item.title} loading="lazy" /> : <span className="spotlight-card-placeholder">MH</span>}
+                        {item.poster_path ? <img src={appPath("api/theme-charts/" + item.provider_id + "/poster")} alt={item.title} loading="lazy" /> : <span className="spotlight-card-placeholder">MH</span>}
                         <span className="spotlight-card-rank">#{item.rank}</span>
                       </div>
                       <div className="spotlight-card-copy">

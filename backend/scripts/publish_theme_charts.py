@@ -211,7 +211,7 @@ def publish_candidates(snapshot_dir: Path, snapshot_date: str) -> dict[str, Any]
     """Publish only after strict artifact, audit, and quality checks pass."""
     try:
         report, charts = validate_candidate_snapshot(snapshot_dir, snapshot_date)
-    except QualityGateError as exc:
+    except (QualityGateError, KeyError, TypeError, ValueError, AttributeError) as exc:
         return {"status": "blocked", "reason": str(exc), "published": False}
 
     counts = {slug: len(rows) for slug, rows in charts.items()}

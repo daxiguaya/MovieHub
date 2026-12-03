@@ -459,3 +459,38 @@ def test_monthly_theme_candidate_runner_automatically_publishes_when_enabled(tmp
     assert result["automatic_publish"]["status"] == "published"
     assert calls == [(tmp_path / "discovery" / "theme-chart-candidates" / "2027-01-01", "2027-01-01")]
     assert state["last_theme_candidate_result"]["automatic_publish"]["published"] is True
+    assert state["last_theme_published_date"] == "2027-01-01"
+
+
+def test_monthly_theme_candidates_compare_against_last_published_not_blocked_candidate(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater.settings, "data_dir", tmp_path)
+    monkeypatch.setattr(updater.settings, "tmdb_api_read_token", "test-token")
+    monkeypatch.setattr(updater, "index_database_path", lambda: tmp_path / "imdb-ratings.sqlite3")
+    monkeypatch.setattr(updater, "write_state", lambda state: None)
+    published = tmp_path / "discovery" / "theme-chart-candidates" / "2026-12-01"
+    published.mkdir(parents=True)
+    blocked_previous = tmp_path / "discovery" / "theme-chart-candidates" / "2027-01-01"
+    blocked_previous.mkdir(parents=True)
+    calls = []
+
+    def fake_build(output_dir, snapshot_date, **kwargs):
+        calls.append(kwargs["previous_dir"])
+        return {"approved": False, "quality": {}}
+
+    monkeypatch.setattr(updater, "build_candidates", fake_build)
+    monkeypatch.setattr(
+        updater, "publish_candidates",
+        lambda *args: {"status": "blocked", "published": False, "reason": "test"},
+    )
+    state = {"last_theme_published_date": "2026-12-01"}
+    updater.run_theme_chart_candidates(
+        {
+            "theme_charts_refresh_basics": True,
+            "theme_charts_auto_publish": True,
+        },
+        state,
+        date(2027, 2, 1),
+    )
+
+    assert calls == [published]
+    assert state["last_theme_published_date"] == "2026-12-01"

@@ -360,12 +360,9 @@ def build_candidates(
     quality: dict[str, Any] = {}
     for slug, genre_id in TMDB_GENRES.items():
         rows: list[dict[str, Any]] = []
+        # Keep global eligibility/mapping exclusions out of per-chart counts:
+        # repeating them under both charts makes the report look double-counted.
         rejected = {
-            "missing_basics": missing_basics,
-            "not_movie": not_movie,
-            "imdb_documentary": imdb_documentary,
-            "missing_or_ambiguous_tmdb_match": mapping_stats["unmatched_or_ambiguous"],
-            "conflicting_tmdb_mapping": len(conflicts),
             "tmdb_documentary": 0,
             "not_in_tmdb_genre": 0,
         }
@@ -416,7 +413,6 @@ def build_candidates(
             "imdb_basics_movie_non_documentary": len(eligible_ids),
             "tmdb_mapping_cache_hits": mapping_stats["cache_hits"],
             "tmdb_find_requests": mapping_stats["resolved_via_find"],
-            "missing_or_ambiguous_tmdb_matches": mapping_stats["unmatched_or_ambiguous"],
             "eligible_candidates": len(rows),
             "rejected": rejected,
             "duplicate_imdb_ids": len(rows) - len(current_ids),
@@ -454,6 +450,15 @@ def build_candidates(
                 "adult_titles": "retained and marked using IMDb isAdult",
                 "match": "IMDb ID exact match through TMDB /find; exactly one movie result required",
                 "ranking": ["IMDb rating descending", "IMDb votes descending", "IMDb title ascending"],
+            },
+            "eligibility_audit": {
+                "imdb_rating_qualified": len(ratings),
+                "missing_basics": missing_basics,
+                "not_movie": not_movie,
+                "imdb_documentary": imdb_documentary,
+                "imdb_movie_non_documentary": len(eligible_ids),
+                "missing_or_ambiguous_tmdb_match": mapping_stats["unmatched_or_ambiguous"],
+                "conflicting_tmdb_mapping": len(conflicts),
             },
             "quality": quality,
             "mapping_cache": mapping_stats,

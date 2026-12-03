@@ -54,7 +54,7 @@ The imported membership is stored in a separate SQLite database beside the appli
 
 This database is independent of `movies.db`, `imdb-ratings.sqlite3`, and the bounded TMDB response cache. The full audit JSONL remains in the archive and is not loaded into the runtime database.
 
-## Monthly candidate generation and manual approval
+## Monthly candidate generation and automatic publication
 
 The existing `moviehub-imdb-updater` container also runs the monthly candidate builder; no additional service or container is introduced. Its schedule is controlled by the same mounted `config/imdb-update.json` file:
 
@@ -65,7 +65,8 @@ For an existing NAS configuration, preserve the daily settings and add these mon
   "theme_charts_enabled": true,
   "theme_charts_run_day": 1,
   "theme_charts_run_at": "02:00",
-  "theme_charts_refresh_basics": true
+  "theme_charts_refresh_basics": true,
+  "theme_charts_auto_publish": true
 }
 ```
 
@@ -90,6 +91,7 @@ The private output is written under:
 /data/discovery/theme-chart-candidates/YYYY-MM-DD/
   horror.csv
   thriller.csv
+  audit.jsonl
   review-report.json
   DIFF.md
 ```
@@ -100,7 +102,7 @@ Candidate generation also writes `audit.jsonl`, with exactly one record for ever
 
 With `theme_charts_auto_publish: true`, the updater runs a fail-closed publication gate after generation. It verifies artifact hashes, audit completeness and uniqueness, report consistency, IMDb thresholds, movie type, documentary exclusion, TMDB genre membership, duplicate IDs, cross-chart overlap, chart sizes (20–2,000 each), count changes (no more than 50% versus the prior snapshot), missing Basics ratio (at most 1%), unmatched/ambiguous mapping ratio (at most 5%), and conflicting mapping ratio (at most 1%). A failed gate records a blocked result and keeps the previous live charts. A passing pair is imported in one SQLite transaction; the previous dated snapshots remain in the database.
 
-The updater stores the result in its state file as `last_theme_candidate_result.automatic_publish` and logs whether the pair was published or blocked. Candidate CSVs and audit data remain private and must never be committed to GitHub.
+The updater stores the result in its state file as `last_theme_candidate_result.automatic_publish` and logs whether the pair was published or blocked. Candidate CSVs and audit data remain private and must never be committed to GitHub. The existing dated chart snapshots remain in the theme-chart SQLite database, so the prior snapshot is retained when a newer month is published.
 
 Set `theme_charts_auto_publish: false` to use the legacy manual approval flow. In that mode, inspect both CSVs, the report and `DIFF.md`, set `approved` to `true`, then run the explicit importer:
 
@@ -112,7 +114,7 @@ docker compose run --rm --no-deps moviehub python -m scripts.import_theme_charts
   --approved
 ```
 
-The importer verifies the approval flag, snapshot date, and both CSV checksums before validating the required columns, IMDb IDs, movie type, rating/vote thresholds, and genre membership. Both charts are imported atomically; a failure leaves the previous live snapshots intact. There is no automatic approval or automatic replacement of the live lists.
+The manual importer verifies the approval flag, snapshot date, and both CSV checksums before validating the required columns, IMDb IDs, movie type, rating/vote thresholds, and genre membership. Both charts are imported atomically; a failure leaves the previous live snapshots intact. This manual path is only needed when automatic publication is disabled.
 
 ## API
 

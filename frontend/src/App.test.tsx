@@ -747,5 +747,28 @@ describe("MovieHub frontend workflows", () => {
     }
   });
 
+  it("hides the history date picker when a chart has only one snapshot", async () => {
+    installFetchMock((url) => {
+      if (url === "/api/config") return { xiaoyaSearchUrlTemplate: "" };
+      if (url === "/api/charts") return [chart];
+      if (url === "/api/charts/top250/snapshots") {
+        return [{ snapshot_date: "2026-12-03", item_count: 250 }];
+      }
+      if (url === "/api/charts/top250") {
+        return { chart, items: [], next_cursor: null, total: 0 };
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={["/charts/top250"]}>
+        <App />
+      </MemoryRouter>
+    );
+
+    await screen.findByRole("heading", { name: "豆瓣电影 Top 250" });
+    expect(screen.queryByLabelText("历史日期")).not.toBeInTheDocument();
+  });
+
 
 });

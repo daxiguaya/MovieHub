@@ -2,7 +2,7 @@ import csv
 import gzip
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -236,6 +236,85 @@ def test_mapping_cache_checkpoints_completed_lookups_before_later_failure(tmp_pa
     assert f"tt{100:07d}" in saved["entries"]
     assert f"tt{101:07d}" not in saved["entries"]
 
+
+
+def test_daily_mapping_cache_refresh_only_updates_oldest_bounded_batch_and_prunes_ineligible(tmp_path, monkeypatch):
+    ratings_path = tmp_path / "ratings.sqlite3"
+    _ratings_db(ratings_path, [
+        ("tt0000001", 8.0, 30000),
+        ("tt0000002", 8.1, 30000),
+        ("tt0000003", 8.2, 30000),
+    ])
+    cache = tmp_path / "mapping-cache.json"
+    base = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    cache.write_text(json.dumps({
+        "version": builder.MAPPING_CACHE_VERSION,
+        "entries": {
+            f"tt000000{i}": {
+                "tmdb_id": i, "cached_at": (base + timedelta(days=i)).isoformat(),
+                "movie": {"id": i, "genre_ids": [27]},
+            }
+            for i in (1, 2, 3, 4)
+        },
+    }), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(
+        builder, "_resolve_imdb_id",
+        lambda token, imdb_id: calls.append(imdb_id) or (
+            int(imdb_id[-1]), {"id": int(imdb_id[-1]), "genre_ids": [53]}
+        ),
+    )
+    monkeypatch.setattr(builder.time, "sleep", lambda seconds: None)
+
+    stats = builder.refresh_mapping_cache_batch(
+        "token", ratings_path, cache, batch_size=2,
+        now=datetime(2026, 12, 10, tzinfo=timezone.utc),
+    )
+
+    assert calls == ["tt0000001", "tt0000002"]
+    assert stats["selected"] == 2
+    assert stats["refreshed"] == 2
+    assert stats["removed_no_longer_eligible"] == 1
+    saved = json.loads(cache.read_text(encoding="utf-8"))["entries"]
+    assert set(saved) == {"tt0000001", "tt0000002", "tt0000003"}
+    assert saved["tt0000001"]["movie"]["genre_ids"] == [53]
+    assert saved["tt0000003"]["cached_at"] == (base + timedelta(days=3)).isoformat()
+
+
+def test_daily_mapping_cache_refresh_persists_completed_lookup_on_later_failure(tmp_path, monkeypatch):
+    ratings_path = tmp_path / "ratings.sqlite3"
+    _ratings_db(ratings_path, [
+        (f"tt{i:07d}", 8.0, 30000) for i in range(1, 4)
+    ])
+    cache = tmp_path / "mapping-cache.json"
+    cache.write_text(json.dumps({
+        "version": builder.MAPPING_CACHE_VERSION,
+        "entries": {
+            f"tt{i:07d}": {
+                "tmdb_id": i, "cached_at": "2026-10-01T00:00:00+00:00",
+                "movie": {"id": i, "genre_ids": [27]},
+            }
+            for i in range(1, 4)
+        },
+    }), encoding="utf-8")
+    calls = []
+
+    def resolve(token, imdb_id):
+        calls.append(imdb_id)
+        if len(calls) == 2:
+            raise RuntimeError("simulated outage")
+        return 99, {"id": 99, "genre_ids": [53]}
+
+    monkeypatch.setattr(builder, "_resolve_imdb_id", resolve)
+    monkeypatch.setattr(builder.time, "sleep", lambda seconds: None)
+    with pytest.raises(RuntimeError, match="simulated outage"):
+        builder.refresh_mapping_cache_batch(
+            "token", ratings_path, cache, batch_size=3,
+            now=datetime(2026, 12, 10, tzinfo=timezone.utc),
+        )
+    saved = json.loads(cache.read_text(encoding="utf-8"))["entries"]
+    assert saved["tt0000001"]["tmdb_id"] == 99
+    assert saved["tt0000002"]["tmdb_id"] == 2
 
 def test_mapping_cache_re_resolves_entries_older_than_ttl(tmp_path, monkeypatch):
     from datetime import timedelta

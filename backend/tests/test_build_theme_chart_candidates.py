@@ -386,3 +386,11 @@ def test_mapping_cache_entry_at_ttl_boundary_is_still_fresh(tmp_path, monkeypatc
     assert stats["cache_hits"] == 1
     assert stats["resolved_via_find"] == 0
     assert resolved["tt0000001"][0] == 21
+
+
+def test_previous_snapshot_baseline_requires_both_chart_files(tmp_path):
+    previous = tmp_path / "published"
+    previous.mkdir()
+    (previous / "horror.csv").write_text("imdb_id\ntt0000001\n", encoding="utf-8")
+    with pytest.raises(FileNotFoundError, match="Previous published chart baseline"):
+        builder._read_previous(previous, "thriller.csv")

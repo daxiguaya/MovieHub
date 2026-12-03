@@ -132,6 +132,11 @@ same private `.source-cache/imdb-tmdb-mappings-v2.json` file and the existing ra
 index; it does not add a container, scan/download IMDb Basics daily, discover new
 eligible IDs, approve candidates, or modify live chart snapshots. The monthly Basics
 refresh remains responsible for discovering the current eligible title set.
+The daily cache-maintenance pass requires `theme_charts_enabled: true` and an
+existing local IMDb ratings index; it can run even when the separate daily IMDb
+dataset updater setting `enabled` is false. Monthly candidate generation remains
+gated on a successful IMDb updater run for that local date, so automatic monthly
+generation also requires `enabled: true`.
 
 Defaults are `theme_charts_mapping_refresh_at: "03:00"` and
 `theme_charts_mapping_refresh_batch_size: 100` in the configured timezone. The

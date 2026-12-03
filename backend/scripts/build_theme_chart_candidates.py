@@ -241,6 +241,10 @@ def _resolve_all(
         if entry and _fresh_cache_entry(entry, current):
             stats["cache_hits"] += 1
             resolved[imdb_id] = (entry["tmdb_id"], entry["movie"])
+            if changed and processed_since_checkpoint >= 100:
+                _save_mapping_cache(cache_path, entries)
+                changed = False
+                processed_since_checkpoint = 0
             continue
 
         match = _resolve_imdb_id(token, imdb_id)

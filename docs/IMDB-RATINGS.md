@@ -221,8 +221,10 @@ With `auto_apply=true`, the updater first validates the complete official
 ratings snapshot, the local catalogue match count, and the full IMDb index row
 count/integrity. It then updates the local IMDb rating fields and atomically
 replaces the full ratings index, retaining the configured backups. This does
-not modify theme-chart membership; chart membership remains monthly and
-human-approved. The service checks once per day after the configured local
+not modify theme-chart membership. Monthly candidates are generated separately;
+they are automatically published only when `theme_charts_auto_publish: true`
+is explicitly present in the mounted runtime config and the publication gates
+pass. Otherwise they remain private for manual review. The service checks once per day after the configured local
 time, retries failures at the configured interval, uses ETag or Last-Modified
 to avoid unnecessary downloads, and falls back to a download SHA-256 when the
 server provides neither validator. Downloads are written to a temporary file,

@@ -1,6 +1,7 @@
 """Tests for the mounted-config IMDb updater."""
 import json
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -10,8 +11,10 @@ from scripts import imdb_update_daemon as updater
 def test_config_is_reloaded_from_mounted_json(tmp_path, monkeypatch):
     config_path = tmp_path / "imdb-update.json"
     monkeypatch.setattr(updater, "CONFIG_PATH", config_path)
-    assert updater.load_config()["enabled"] is True
-    assert updater.load_config()["auto_apply"] is True
+    assert updater.load_config()["enabled"] is False
+    assert updater.load_config()["auto_apply"] is False
+    assert updater.load_config()["theme_charts_enabled"] is False
+    assert updater.load_config()["theme_charts_auto_publish"] is False
     assert updater.load_config()["run_at"] == "00:00"
     assert updater.load_config()["timezone"] == "Asia/Shanghai"
 
@@ -25,6 +28,7 @@ def test_config_is_reloaded_from_mounted_json(tmp_path, monkeypatch):
     replacement.replace(config_path)
     config = updater.load_config()
     assert config["enabled"] is True
+    assert config["auto_apply"] is False
     assert config["run_at"] == "03:15"
 
 
@@ -329,8 +333,10 @@ def test_monthly_theme_candidate_schedule_defaults_are_safe(tmp_path, monkeypatc
     config_path = tmp_path / "imdb-update.json"
     monkeypatch.setattr(updater, "CONFIG_PATH", config_path)
     config = updater.load_config()
+    assert config["enabled"] is False
+    assert config["auto_apply"] is False
     assert config["theme_charts_enabled"] is False
-    assert config["theme_charts_auto_publish"] is True
+    assert config["theme_charts_auto_publish"] is False
     assert config["theme_charts_run_day"] == 1
     assert config["theme_charts_run_at"] == "02:00"
     assert config["theme_charts_max_pages"] == 20
@@ -496,3 +502,11 @@ def test_monthly_theme_candidates_compare_against_last_published_not_blocked_can
 
     assert calls == [published]
     assert state["last_theme_published_date"] == "2026-12-01"
+
+
+def test_rollout_preserves_existing_runtime_config():
+    repository_root = Path(__file__).resolve().parents[2]
+    script = (repository_root / "deploy" / "rollout_online_discovery.sh").read_text(encoding="utf-8")
+    assert 'cp -p "$IMDB_CONFIG_PATH" "$BACKUP_PATH/online-discovery-rollout-$STAMP/imdb-update.json"' in script
+    assert 'cp -p "$ROLLBACK_CONFIG_BACKUP" "$IMDB_CONFIG_PATH"' in script
+    assert 'install -m 0644 "$IMDB_CONFIG_TEMPLATE" "$IMDB_CONFIG_PATH"' not in script

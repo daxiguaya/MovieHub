@@ -1,69 +1,74 @@
 # MovieHub
 
-MovieHub is a self-hosted, single-user movie and TV discovery application with chart snapshots, searchable metadata, favorites, and a handoff to an existing Xiaoya search page. It keeps its own SQLite database and does not replace a media server or downloader.
+MovieHub is a private, self-hosted movie and TV discovery application. Its core workflow is:
+
+**Browse chart snapshots → open a title's details → search the configured Xiaoya page.**
+
+It maintains a small local catalogue and favorites, supports TMDB-backed online discovery, and keeps selected chart histories. It is not a media server, downloader, player, or media-library manager.
 
 ## Project status
 
 - **Repository:** [daxiguaya/MovieHub](https://github.com/daxiguaya/MovieHub)
 - **Default branch:** `main`
-- **Production feature baseline:** `f8d23cc00e4f860217c2fc6838ac73f4ac7ddcc` (2026-11-26)
-- **Production database schema:** **v5** (confirmed by the 2026-11-25/26 production audit).
-- **Production catalogue:** 288 movies/TV entries; Douban IDs 288/288, IMDb IDs 263/288, TMDB IDs 263/288.
-- **Chart snapshots:** Douban Top 250 (250 entries) plus four 2025 annual charts (8/10/10/10 entries; 38 total). The annual lists are separate charts and retain their source ranks.
-- **Metadata coverage:** overview 238/288; year 283/288; original title 258/288; directors 276/288; actors 268/288; posters 288/288. Missing source values remain missing rather than being inferred.
-- **Ratings:** the UI displays IMDb ratings where available; TMDB remains a metadata/discovery source and its rating is not presented as the movie rating. IMDb rating data is available for 263 entries.
-- **IMDb dataset updater:** configured for daily 00:00 Asia/Shanghai update and auto-apply.
-- **Retired charts:** Douban real-time popular and high-rated charts are not current product features. Their collection endpoints were disallowed by robots.txt; collection was stopped and the UI entries removed.
+- **Runtime:** Docker Compose; intended for a single private operator.
+- **Database schema:** v5 in the current application code. Production schema v5 and the catalogue snapshot documented in [Project status](docs/PROJECT-STATUS.md) were last confirmed on 2026-11-26; those counts are historical audit results, not live values.
+- **Current chart scope:** Douban Top 250, the imported 2025 annual charts, and separate private IMDb-ranked horror/thriller theme charts. Chart membership depends on the imported snapshots and is not inferred from chart definitions.
+- **Ratings:** local catalogue movie-rating presentation uses IMDb ratings where available. Douban-origin rating fields and historical chart source ratings remain separate; TMDB ratings are not substituted into IMDb fields.
+- **Maintenance posture:** the first release is deployed. Prefer correctness, source compliance, data safety, and reproducible maintenance over adding infrastructure or unrelated features.
 
-See [Project status](docs/PROJECT-STATUS.md) for the verified production snapshot, [IMDb theme charts](docs/IMDb-THEME-CHARTS.md) for the private horror/thriller chart rules and import workflow, and [Development progress](docs/DEVELOPMENT-PROGRESS.md) for historical milestones. MovieHub is in maintenance mode; new collection sources or product features require a separate review.
+The production data snapshot and known verification boundaries are maintained in [docs/PROJECT-STATUS.md](docs/PROJECT-STATUS.md). Historical implementation notes are in [docs/DEVELOPMENT-PROGRESS.md](docs/DEVELOPMENT-PROGRESS.md).
 
 ## Features
 
-- Browse imported chart definitions and date-stamped snapshots.
-- View chart pagination, snapshot history, and rank changes between dates.
+- Browse chart definitions, date-stamped snapshots, pagination, snapshot history, and rank changes.
 - Search the local catalogue by title/original title and filter by media type, year, rating, genres, and regions.
 - View movie and TV details, available metadata, posters, and source identifiers.
-- Discover additional titles through the TMDB-backed online discovery API.
-- Browse private IMDb-ranked horror and thriller monthly snapshots, stored separately from the movie catalogue.
-- Keep local catalogue favorites and online-discovery favorites in one favorites experience. Favorite records remain stored by their respective backend mechanisms; deletion is linked across sources when a verified identity match exists.
+- Discover titles through TMDB search and discover endpoints.
+- Browse private monthly IMDb-ranked horror and thriller charts. These charts are stored separately from the local movie catalogue.
+- Manage local-catalogue and online-discovery favorites in one experience. The backend keeps their storage mechanisms separate and links records only when identity matching is sufficiently strong.
 - Open a configured Xiaoya search page for a title. MovieHub does not download or play media.
-- Keep provider-specific source fields distinct. The current movie-rating display uses IMDb ratings; TMDB is used for metadata and discovery.
+- Cache provider responses and poster images with bounded retention and size limits.
 
-Availability depends on imported data and provider access. A chart definition alone is not evidence that a source has been collected or that a snapshot exists.
+Availability depends on imported data, provider availability, and configured credentials. A chart definition alone does not mean that a source has been collected or that a snapshot exists.
 
 ## Architecture
 
 | Layer | Implementation |
 |---|---|
-| Frontend | React 18, TypeScript, Vite; served by Nginx |
-| API | Python 3.10+, FastAPI, SQLAlchemy |
-| Database | Application-owned SQLite database; explicit initialization and numbered migrations |
-| Metadata | TMDB API, locally stored source-specific fields, and field-level provenance |
-| IMDb ratings | Official IMDb non-commercial dataset workflow; separate rating columns and local index |
-| IMDb theme charts | Private monthly membership snapshots in a dedicated SQLite database; current ranking from the local IMDb index |
+| Frontend | React 18, TypeScript, Vite |
+| Frontend server | Unprivileged Nginx serving the static build on container port 8080 |
+| API | Python 3.11 container, FastAPI, SQLAlchemy |
+| Main database | MovieHub-owned SQLite database, explicit initialization and numbered migrations |
+| Provider cache and external favorites | Separate SQLite cache database |
+| IMDb ratings | Official IMDb non-commercial dataset, local catalogue fields plus a separate full ratings index |
+| IMDb theme charts | Separate SQLite database for monthly chart snapshots and cached details |
+| Metadata/discovery | TMDB API; field-level provenance for imported metadata |
 | Reverse proxy | Existing Nginx Proxy Manager (NPM) |
 | Runtime | Docker Compose |
 
 Compose defines three services:
 
-- `moviehub`: FastAPI backend.
-- `moviehub-web`: static frontend.
-- `moviehub-imdb-updater`: optional scheduled IMDb dataset checker/updater. Its tracked configuration defaults to `enabled: false` and `auto_apply: false`; production scheduling/auto-apply is configured separately.
+- `moviehub`: FastAPI backend, internal container port 8000.
+- `moviehub-web`: static frontend and same-origin API reverse proxy, internal container port 8080.
+- `moviehub-imdb-updater`: isolated scheduled updater for IMDb ratings and theme-chart maintenance. It has no published port.
 
-The frontend and API are reached through the existing NPM Docker network. Compose does not publish application ports to the NAS/LAN. The Synology deployment serves the UI below `/moviehub/`; the frontend build uses `MOVIEHUB_BASE_PATH` for that subpath.
+The application containers do not publish host ports. In the Synology deployment, NPM forwards `/moviehub/` to `moviehub-web:8080`; the frontend Nginx proxies `/moviehub/api/` to `moviehub:8000`. The frontend build uses `MOVIEHUB_BASE_PATH` (default `/moviehub/`) for routes, assets, API requests, and poster URLs.
+
+The backend, frontend, and updater run as non-root users with read-only root filesystems, dropped Linux capabilities, `no-new-privileges`, and bounded memory/PID settings. Writable application data is mounted separately.
 
 ## Data-source and licensing boundaries
 
-- **Douban:** use only collection paths permitted by the source's published access rules. Collectors check robots.txt and stop on access-denied or rate-limit responses. The real-time popular and high-rated endpoints are retired and must not be run or reintroduced without a new source/permission review.
-- **TMDB:** used for online discovery and selected metadata enrichment. Keep required attribution and the TMDB notice in the About/Credits page. The project is intended for non-commercial use; review the [TMDB terms and FAQ](https://developer.themoviedb.org/docs/faq) before changing usage.
-- **IMDb:** the ratings dataset is subject to IMDb's personal, non-commercial-use restrictions. Keep the derived dataset, local index, database, and UI private to the individual user. Do not publish, redistribute, or expose IMDb-derived data as a public service. See [IMDb datasets](https://www.imdb.com/interfaces/) and [IMDb usage conditions](https://help.imdb.com/article/imdb/general-information/can-i-use-imdb-data-in-my-software/G5JTRESSHJBBHTGX).
-- **Metadata provenance:** missing or ambiguous source values remain missing. Do not invent ratings, vote counts, identities, credits, or synopsis text.
+- **Douban:** collectors must respect the source's published access rules and robots.txt. The real-time popular and high-rated collection endpoints were retired after access restrictions were confirmed. Do not reintroduce them or attempt to bypass restrictions.
+- **TMDB:** used for online discovery, identity resolution, artwork, and selected metadata enrichment. Keep the required attribution and TMDB notice in the product. Review the [TMDB FAQ and terms](https://developer.themoviedb.org/docs/faq) before changing usage.
+- **IMDb:** the official ratings dataset and derived index are for personal, non-commercial use. Keep the source dataset, derived data, database, and UI private to the individual user. Do not publish, redistribute, or expose IMDb-derived data through a public service. Review [IMDb datasets](https://www.imdb.com/interfaces/) and [IMDb usage conditions](https://help.imdb.com/article/imdb/general-information/can-i-use-imdb-data-in-my-software/G5JTRESSHJBBHTGX) before future use.
+- **Metadata provenance:** missing or ambiguous source values remain missing. Do not infer or fabricate ratings, vote counts, identities, credits, or synopsis text.
+- **Synopsis persistence:** the TMDB response cache deliberately strips `overview`; synopsis content is held only in bounded process memory or in the explicitly maintained theme-chart detail store. Do not broaden persistent synopsis collection without reviewing the source and retention policy.
 
-## Quick start for development
+## Development quick start
 
 ### Backend
 
-Python 3.10 or newer is required. From the repository root:
+Python 3.10 or newer is required for local development (the container image currently uses Python 3.11). From the repository root:
 
 ```sh
 cd backend
@@ -73,7 +78,7 @@ python -m pip install -r requirements.txt pytest
 python -m pytest -q
 ```
 
-To run the API locally, point it at a dedicated development data directory and initialize a **new local development database** explicitly before starting the server:
+To run the API locally, use a dedicated development data directory and initialize a **new local development database** explicitly:
 
 ```sh
 export MOVIEHUB_DATA_DIR="$PWD/.data"
@@ -83,7 +88,7 @@ python -m scripts.init_db
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-The initializer refuses to overwrite an existing non-empty database. Do not point local development commands at the production NAS database.
+The initializer refuses to overwrite an existing non-empty database. Never point development commands at the production NAS database.
 
 ### Frontend
 
@@ -103,49 +108,63 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
+The frontend build runs TypeScript type-checking before Vite builds the static files. The repository currently does not include a frontend lockfile, so `npm install` is not a fully lockfile-reproducible dependency install.
+
 ## Production deployment
 
-Production deployment is intentionally not a one-command quick start. The application does not create or migrate its database on startup. Before any future deployment:
+Production deployment is not a one-command quick start. For an existing NAS instance:
 
-1. Read [Deployment](docs/DEPLOYMENT.md) and [Configuration](docs/CONFIGURATION.md).
-2. Check the live schema version and pending migrations; the currently verified production schema is v5.
-3. Run the read-only preflight from the project root: `python3 deploy/preflight.py`.
-4. Follow the reviewed rollout procedure, including a verified backup and explicit migration step where required.
-5. Verify `/api/health`, `/api/ready`, the UI route, and the expected proxy boundaries.
+1. Read [Deployment](docs/DEPLOYMENT.md), [Configuration](docs/CONFIGURATION.md), and [Backup/restore](docs/BACKUP-RESTORE.md).
+2. Confirm the active database path and schema version. The API does not create or migrate the database at startup.
+3. Run the read-only preflight: `python3 deploy/preflight.py`.
+4. Review the exact changes and local Compose overrides before any rollout.
+5. Ensure a verified backup exists, then use the reviewed rollout procedure when a database migration or coordinated service update is actually required.
+6. Verify `/api/health`, `/api/ready`, the UI under `/moviehub/`, and the expected proxy boundaries.
 
-Do not initialize a production database over an existing one. Do not point MovieHub's database path at a Douban Scout database. NPM configuration changes and service restarts are separate operational actions and are not implied by a successful build.
+Do not initialize a production database over an existing database. Do not point MovieHub's database path at a Douban Scout database. A frontend-only change should normally rebuild/recreate only `moviehub-web`; it does not require a backend migration or an NPM container restart. The coordinated rollout script may gracefully reload NPM workers to refresh upstream DNS after container recreation; this is a reload, not a container restart, and should not be run for a README-only or frontend-only change.
 
-Useful operator guides:
+### IMDb updater configuration — read before enabling
 
-- [Deployment and NPM topology](docs/DEPLOYMENT.md)
-- [Environment configuration and database lifecycle](docs/CONFIGURATION.md)
-- [Database backup and restore](docs/BACKUP-RESTORE.md)
-- [Chart import and validation](docs/CHART-IMPORT.md)
-- [Chart source policy](docs/CHART-SOURCES.md)
-- [IMDb ratings workflow and restrictions](docs/IMDB-RATINGS.md)
-- [TMDB synopsis enrichment](docs/TMDB-OVERVIEWS.md)
-- [TMDB API compliance](docs/TMDB-API-COMPLIANCE.md)
+The updater's runtime configuration is mounted from `MOVIEHUB_IMDB_CONFIG_DIR` (default `./config`) as `/config/imdb-update.json`. The NAS example points this to `/volume1/docker/moviehub/config`. The runtime file is outside the Git checkout so ordinary pulls do not replace it.
+
+The checked-in deployment template `deploy/imdb-update.json.example` explicitly enables daily IMDb dataset checks, automatic application after quality gates, monthly horror/thriller candidate generation, and quality-gated automatic publication. The separate tracked `deploy/imdb-update.json` enables daily checks and automatic rating application, but omits `theme_charts_auto_publish`; with the safe default below, automatic publication is disabled unless explicitly enabled in the runtime JSON.
+
+**Important safety behavior:**
+
+- If `/config/imdb-update.json` is missing, the daemon now fails closed: `enabled`, `auto_apply`, `theme_charts_enabled`, and `theme_charts_auto_publish` all default to `false`. The updater stays idle and logs a warning instead of performing scheduled work or writes.
+- `sh deploy/rollout_online_discovery.sh --deploy` backs up the current mounted runtime config and preserves it. It no longer installs the tracked example template over the NAS file. The repository template is validated during preflight but is not copied into the runtime directory.
+- The active NAS-mounted config cannot be inferred from the Git repository. Verify `/volume1/docker/moviehub/config/imdb-update.json` on the NAS before relying on the schedule or publication mode. Existing explicit settings remain effective after deployment.
+
+The updater validates the downloaded official snapshot and applies minimum-match/row-count quality gates before writes. Local IMDb rating fields and the full local ratings index are updated from the official dataset; theme-chart candidates are generated separately and published according to the explicit auto-publish setting. See [IMDb ratings](docs/IMDB-RATINGS.md) and [IMDb theme charts](docs/IMDb-THEME-CHARTS.md).
 
 ## Security and data-safety model
 
-- The MovieHub SQLite database is independent of other applications.
-- Database creation and schema migrations are explicit operator actions.
-- The API and frontend containers run as non-root users with read-only root filesystems, dropped Linux capabilities, `no-new-privileges`, and resource/PID limits.
-- The optional Scout import directory is mounted read-only and path/symlink boundaries are validated.
-- Protected import and favorite operations require the configured API key. The favorites UI lets the operator enter the key and stores it in that browser's localStorage for subsequent same-origin API requests; do not use this on a shared/untrusted browser, and never commit the key or hard-code it into the shipped frontend bundle.
-- Poster retrieval validates destinations and redirects to reduce SSRF risk, and validates response type/size before caching.
-- Use the documented backup/restore utility rather than copying a live SQLite database file manually.
+- Keep `.env`, API keys, TMDB credentials, runtime updater configuration, databases, backups, and IMDb-derived data out of Git.
+- Protected favorites and import operations require `MOVIEHUB_API_KEY`. For NPM deployments, inject the key server-side on the intended protected route; never bake it into the Vite bundle or expose it on general frontend routes.
+- The favorites interface may retain an operator-entered API key in that browser's localStorage. Do not use that convenience on a shared or untrusted browser.
+- Cross-origin requests are disabled by default. Same-origin reverse-proxy routing does not require a broad CORS allowlist.
+- Configure FastAPI's trusted forwarded-header peers to the immediate frontend proxy IP/CIDR. Never trust `*` or a default route.
+- Poster retrieval uses an explicit host allowlist, validates DNS destinations and redirects, and checks response type, file signature, and size before caching.
+- Scout imports are read-only and validate path/symlink boundaries.
+- Use the documented SQLite online-backup/restore utility. Do not copy a live SQLite main database file without its WAL state or a consistent backup.
 
 ## Documentation index
 
-- [Project status and delivery checklist](docs/PROJECT-STATUS.md)
+- [Project status and production audit snapshot](docs/PROJECT-STATUS.md)
+- [Product scope](docs/PRODUCT-SCOPE.md)
 - [Development progress history](docs/DEVELOPMENT-PROGRESS.md)
-- [Original product scope and architecture baseline](docs/PRODUCT-SCOPE.md)
 - [Database design](docs/phase4-database-design.md)
-- [Chart snapshot import](docs/CHART-IMPORT.md)
+- [Deployment and NPM topology](docs/DEPLOYMENT.md)
+- [Configuration and database lifecycle](docs/CONFIGURATION.md)
+- [Database backup and restore](docs/BACKUP-RESTORE.md)
+- [Chart import and validation](docs/CHART-IMPORT.md)
 - [Chart source policy](docs/CHART-SOURCES.md)
-- [Official 2025 annual chart collector](docs/ANNUAL-CHART-COLLECTOR.md)
+- [2025 annual chart collector](docs/ANNUAL-CHART-COLLECTOR.md)
 - [2025 annual chart artifact review](docs/ANNUAL-2025-ARTIFACT-REVIEW.md)
 - [Scout import runbook](docs/SCOUT-IMPORT.md)
-- [Read-only Scout chart coverage audit](docs/SCOUT-CHART-COVERAGE.md)
+- [Scout chart coverage audit](docs/SCOUT-CHART-COVERAGE.md)
+- [IMDb ratings workflow and restrictions](docs/IMDB-RATINGS.md)
+- [IMDb horror/thriller theme charts](docs/IMDb-THEME-CHARTS.md)
 - [TMDB synopsis source research](docs/OVERVIEW-SOURCE-RESEARCH.md)
+- [TMDB overview enrichment](docs/TMDB-OVERVIEWS.md)
+- [TMDB API compliance](docs/TMDB-API-COMPLIANCE.md)

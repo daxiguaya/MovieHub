@@ -58,7 +58,7 @@ This database is independent of `movies.db`, `imdb-ratings.sqlite3`, and the bou
 
 The existing `moviehub-imdb-updater` container also runs the monthly candidate builder; no additional service or container is introduced. Its schedule is controlled by the same mounted `config/imdb-update.json` file:
 
-For an existing NAS configuration, preserve the daily settings and add these monthly keys if they are absent:
+For an existing NAS configuration, preserve the daily settings and add these monthly keys if desired. Automatic publication is opt-in and is explicitly set to `true` in this example:
 
 ```json
 {
@@ -76,7 +76,7 @@ For an existing NAS configuration, preserve the daily settings and add these mon
 - The monthly job runs only after the current day's IMDb refresh has succeeded.
 - `theme_charts_max_pages` and `theme_charts_min_tmdb_votes` are retained as deprecated compatibility settings; the IMDb-first builder does not use them to limit candidate coverage.
 - `theme_charts_refresh_basics` defaults to `true`: each monthly run downloads a fresh official `title.basics.tsv.gz` before candidate generation.
-- `theme_charts_auto_publish` defaults to `true`: after candidate generation, the existing updater automatically validates and publishes both charts. Set it to `false` only to retain the legacy manual-review/import workflow.
+- `theme_charts_auto_publish` defaults to `false`: candidate artifacts remain private for manual review unless automatic publication is explicitly enabled in the mounted runtime config. The checked-in example explicitly sets it to `true`; do not assume that template value is active on the NAS.
 - The Basics download is written to a temporary `.part` file, checked for the required TSV columns and full gzip/CRC integrity, and atomically replaces the previous cache only after validation. A failed download leaves the previous cache intact and the monthly run fails/retries rather than silently using stale metadata.
 
 For Horror (TMDB genre 27) and Thriller (genre 53), IMDb defines the candidate universe: the builder first reads every row in the private local IMDb ratings index meeting rating >= 7.0 and votes >= 25,000, then scans the freshly downloaded official `title.basics.tsv.gz` for those IMDb IDs. Only `titleType == movie` entries are retained, and IMDb Documentary titles are excluded. IMDb Horror/Thriller genre tags are not required, because IMDb and TMDB genre taxonomies differ.
@@ -104,7 +104,7 @@ With `theme_charts_auto_publish: true`, the updater runs a fail-closed publicati
 
 The updater stores the result in its state file as `last_theme_candidate_result.automatic_publish` and logs whether the pair was published or blocked. Candidate CSVs and audit data remain private and must never be committed to GitHub. The existing dated chart snapshots remain in the theme-chart SQLite database, so the prior snapshot is retained when a newer month is published.
 
-Set `theme_charts_auto_publish: false` to use the legacy manual approval flow. In that mode, inspect both CSVs, the report and `DIFF.md`, set `approved` to `true`, then run the explicit importer:
+When `theme_charts_auto_publish` is omitted or set to `false`, use the manual approval flow. In that mode, inspect both CSVs, the report and `DIFF.md`, set `approved` to `true`, then run the explicit importer:
 
 ```sh
 cd /volume1/docker/moviehub

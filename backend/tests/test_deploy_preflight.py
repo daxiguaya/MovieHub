@@ -124,15 +124,15 @@ class ComposeServiceCoverageTests(unittest.TestCase):
                 self.assertIn(f'for service_name in ("moviehub", "moviehub-imdb-updater", "moviehub-web")', source)
 
 class ImdbUpdaterRolloutTests(unittest.TestCase):
-    def test_rollout_backs_up_and_installs_tracked_imdb_config(self):
+    def test_rollout_backs_up_and_preserves_runtime_imdb_config(self):
         script_path = Path(__file__).resolve().parents[2] / "deploy" / "rollout_online_discovery.sh"
         script = script_path.read_text(encoding="utf-8")
         self.assertIn('cp -p "$IMDB_CONFIG_PATH" "$BACKUP_PATH/online-discovery-rollout-$STAMP/imdb-update.json"', script)
-        self.assertIn('install -m 0644 "$IMDB_CONFIG_TEMPLATE" "$IMDB_CONFIG_PATH"', script)
-        self.assertIn('config["enabled"] is True', script)
-        self.assertIn('config["auto_apply"] is True', script)
-        self.assertIn('config["run_at"] == "00:00"', script)
-        self.assertIn('config["timezone"] == "Asia/Shanghai"', script)
+        self.assertIn('cp -p "$ROLLBACK_CONFIG_BACKUP" "$IMDB_CONFIG_PATH"', script)
+        self.assertNotIn('install -m 0644 "$IMDB_CONFIG_TEMPLATE" "$IMDB_CONFIG_PATH"', script)
+        self.assertIn('"auto_apply": config["auto_apply"]', script)
+        self.assertIn('"theme_charts_auto_publish": config["theme_charts_auto_publish"]', script)
+        self.assertIn("Existing NAS IMDb runtime config will be preserved", script)
 
     def test_rollout_recreates_and_checks_imdb_updater(self):
         script_path = Path(__file__).resolve().parents[2] / "deploy" / "rollout_online_discovery.sh"

@@ -100,6 +100,8 @@ for filename in sys.argv[1:]:
         raise SystemExit("IMDb updater config must be a JSON object: " + filename)
     if not isinstance(config.get("enabled"), bool) or not isinstance(config.get("auto_apply"), bool):
         raise SystemExit("IMDb updater enabled/auto_apply must be booleans: " + filename)
+    if not isinstance(config.get("theme_charts_enabled", False), bool) or not isinstance(config.get("theme_charts_auto_publish", True), bool):
+        raise SystemExit("Theme chart enabled/auto-publish settings must be booleans: " + filename)
     hour, minute = (int(part) for part in config["run_at"].split(":"))
     if not (0 <= hour <= 23 and 0 <= minute <= 59):
         raise SystemExit("Invalid IMDb updater run_at: " + filename)
@@ -326,7 +328,9 @@ assert config["auto_apply"] is True, "IMDb auto-apply must be enabled"
 assert config["run_at"] == "00:00"
 assert config["timezone"] == "Asia/Shanghai"
 assert config["min_index_rows"] == 100000
-print("IMDb updater config verified: daily schedule and quality-gated auto-apply enabled, Asia/Shanghai 00:00.")
+assert config["theme_charts_enabled"] is True, "Monthly theme charts must be enabled"
+assert config["theme_charts_auto_publish"] is True, "Quality-gated automatic theme chart publication must be enabled"
+print("IMDb updater config verified: daily IMDb auto-apply and monthly quality-gated theme chart auto-publication enabled.")
 PY
 
 # NPM caches static proxy_pass hostname resolution until its workers reload.

@@ -30,6 +30,7 @@ from app.routers.favorites import router as favorites_router
 from app.routers.movies import router as movies_router
 from app.routers.theme_charts import router as theme_charts_router
 from app.services.poster_service import poster_cache_service
+from app.services.theme_poster_service import theme_poster_cache_service
 from app.services.provider_cache import provider_response_cache
 
 setup_logging()
@@ -45,6 +46,7 @@ async def _poster_cache_cleanup_loop() -> None:
         await asyncio.sleep(POSTER_CACHE_CLEANUP_INTERVAL)
         try:
             await asyncio.to_thread(poster_cache_service.clear_expired_cache)
+            await asyncio.to_thread(theme_poster_cache_service.clear_expired_cache)
             await asyncio.to_thread(provider_response_cache.clear_expired)
             await asyncio.to_thread(
                 provider_response_cache.backup_daily,
@@ -72,6 +74,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     try:
         await asyncio.to_thread(poster_cache_service.clear_expired_cache)
+        await asyncio.to_thread(theme_poster_cache_service.clear_expired_cache)
         await asyncio.to_thread(provider_response_cache.clear_expired)
         await asyncio.to_thread(
             provider_response_cache.backup_daily,

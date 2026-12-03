@@ -28,8 +28,8 @@ IMDb is the sole rating and ranking source. TMDB supplies the linked movie ident
 - Membership is fixed by a monthly candidate snapshot.
 - IMDb rating and vote-count values are read from the existing local, read-only `imdb-ratings.sqlite3` index when a chart is requested. The order therefore follows the latest installed IMDb ratings index without rebuilding the membership snapshot.
 - A monthly candidate pair is generated automatically by the existing isolated IMDb updater on the configured day, after that day's IMDb ratings/index refresh succeeds.
-- Candidate generation never imports a snapshot. Both CSVs remain pending until a person reviews the quality report and both lists, marks the report approved, and invokes the importer with --approved.
-- The original JSONL audit and source files remain archival inputs; runtime chart requests do not rescan IMDb TSV files or repeat IMDb-to-TMDB matching.
+- Candidate generation writes private candidate artifacts and a per-title JSONL audit. With automatic publication enabled, the updater validates the artifacts and quality gates, then imports both charts atomically; a failed gate leaves the existing live snapshots unchanged.
+- The private per-title JSONL audit and source files remain archival inputs; runtime chart requests do not rescan IMDb TSV files or repeat IMDb-to-TMDB matching.
 
 ## Storage
 
@@ -54,7 +54,7 @@ The imported membership is stored in a separate SQLite database beside the appli
 
 This database is independent of `movies.db`, `imdb-ratings.sqlite3`, and the bounded TMDB response cache. The full audit JSONL remains in the archive and is not loaded into the runtime database.
 
-## Monthly candidate generation and manual approval
+## Monthly candidate generation and automatic publication
 
 The existing `moviehub-imdb-updater` container also runs the monthly candidate builder; no additional service or container is introduced. Its schedule is controlled by the same mounted `config/imdb-update.json` file:
 
@@ -65,7 +65,8 @@ For an existing NAS configuration, preserve the daily settings and add these mon
   "theme_charts_enabled": true,
   "theme_charts_run_day": 1,
   "theme_charts_run_at": "02:00",
-  "theme_charts_refresh_basics": true
+  "theme_charts_refresh_basics": true,
+  "theme_charts_auto_publish": true
 }
 ```
 
@@ -75,6 +76,7 @@ For an existing NAS configuration, preserve the daily settings and add these mon
 - The monthly job runs only after the current day's IMDb refresh has succeeded.
 - `theme_charts_max_pages` and `theme_charts_min_tmdb_votes` are retained as deprecated compatibility settings; the IMDb-first builder does not use them to limit candidate coverage.
 - `theme_charts_refresh_basics` defaults to `true`: each monthly run downloads a fresh official `title.basics.tsv.gz` before candidate generation.
+- `theme_charts_auto_publish` defaults to `true`: after candidate generation, the existing updater automatically validates and publishes both charts. Set it to `false` only to retain the legacy manual-review/import workflow.
 - The Basics download is written to a temporary `.part` file, checked for the required TSV columns and full gzip/CRC integrity, and atomically replaces the previous cache only after validation. A failed download leaves the previous cache intact and the monthly run fails/retries rather than silently using stale metadata.
 
 For Horror (TMDB genre 27) and Thriller (genre 53), IMDb defines the candidate universe: the builder first reads every row in the private local IMDb ratings index meeting rating >= 7.0 and votes >= 25,000, then scans the freshly downloaded official `title.basics.tsv.gz` for those IMDb IDs. Only `titleType == movie` entries are retained, and IMDb Documentary titles are excluded. IMDb Horror/Thriller genre tags are not required, because IMDb and TMDB genre taxonomies differ.
@@ -89,13 +91,20 @@ The private output is written under:
 /data/discovery/theme-chart-candidates/YYYY-MM-DD/
   horror.csv
   thriller.csv
+  audit.jsonl
   review-report.json
   DIFF.md
 ```
 
 The official IMDb basics file is cached outside the dated output directories under `/data/discovery/theme-chart-candidates/.source-cache/title.basics.tsv.gz`. It is refreshed on each scheduled monthly candidate run by default; set `theme_charts_refresh_basics` to `false` only if you deliberately want to reuse the last verified copy. Candidate files and IMDb-derived material must remain private and must never be committed to GitHub.
 
-Generation is review-only: it never changes the live theme-chart database. In `review-report.json`, `eligibility_audit` contains global exclusions and mapping failures counted once across the candidate universe; each `quality.<chart>.rejected` contains only that chart's genre-specific exclusions. This avoids duplicating global counts under both charts. Inspect both CSVs, the report (including mapping conflicts, thresholds, duplicate checks, count warnings and SHA-256 checksums), and `DIFF.md`. Only after completing that review, set `approved` to `true` in the report. Then run the explicit import:
+Candidate generation also writes `audit.jsonl`, with exactly one record for every IMDb ratings-qualified ID and an explicit decision such as missing Basics, non-movie, documentary, unmatched/ambiguous mapping, conflicting mapping, non-target genre, or inclusion in one/both charts. The report includes audit record and decision counts plus SHA-256 checksums for both CSVs and the JSONL audit.
+
+With `theme_charts_auto_publish: true`, the updater runs a fail-closed publication gate after generation. It verifies artifact hashes, audit completeness and uniqueness, report consistency, IMDb thresholds, movie type, documentary exclusion, TMDB genre membership, duplicate IDs, cross-chart overlap, chart sizes (20–2,000 each), count changes (no more than 50% versus the prior snapshot), missing Basics ratio (at most 1%), unmatched/ambiguous mapping ratio (at most 5%), and conflicting mapping ratio (at most 1%). A failed gate records a blocked result and keeps the previous live charts. A passing pair is imported in one SQLite transaction; the previous dated snapshots remain in the database.
+
+The updater stores the result in its state file as `last_theme_candidate_result.automatic_publish` and logs whether the pair was published or blocked. Candidate CSVs and audit data remain private and must never be committed to GitHub. The existing dated chart snapshots remain in the theme-chart SQLite database, so the prior snapshot is retained when a newer month is published.
+
+Set `theme_charts_auto_publish: false` to use the legacy manual approval flow. In that mode, inspect both CSVs, the report and `DIFF.md`, set `approved` to `true`, then run the explicit importer:
 
 ```sh
 cd /volume1/docker/moviehub
@@ -105,7 +114,7 @@ docker compose run --rm --no-deps moviehub python -m scripts.import_theme_charts
   --approved
 ```
 
-The importer verifies the approval flag, snapshot date, and both CSV checksums before validating the required columns, IMDb IDs, movie type, rating/vote thresholds, and genre membership. Both charts are imported atomically; a failure leaves the previous live snapshots intact. There is no automatic approval or automatic replacement of the live lists.
+The manual importer verifies the approval flag, snapshot date, and both CSV checksums before validating the required columns, IMDb IDs, movie type, rating/vote thresholds, and genre membership. Both charts are imported atomically; a failure leaves the previous live snapshots intact. This manual path is only needed when automatic publication is disabled.
 
 ## API
 

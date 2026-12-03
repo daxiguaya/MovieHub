@@ -12,5 +12,6 @@
   "theme_charts_run_at": "02:00",
   "theme_charts_max_pages": 20,
   "theme_charts_min_tmdb_votes": 1000,
-  "theme_charts_refresh_basics": true
+  "theme_charts_refresh_basics": true,
+  "theme_charts_auto_publish": true
 }

@@ -100,6 +100,8 @@ for filename in sys.argv[1:]:
         raise SystemExit("IMDb updater config must be a JSON object: " + filename)
     if not isinstance(config.get("enabled"), bool) or not isinstance(config.get("auto_apply"), bool):
         raise SystemExit("IMDb updater enabled/auto_apply must be booleans: " + filename)
+    if not isinstance(config.get("theme_charts_enabled", False), bool) or not isinstance(config.get("theme_charts_auto_publish", True), bool):
+        raise SystemExit("Theme chart enabled/auto-publish settings must be booleans: " + filename)
     hour, minute = (int(part) for part in config["run_at"].split(":"))
     if not (0 <= hour <= 23 and 0 <= minute <= 59):
         raise SystemExit("Invalid IMDb updater run_at: " + filename)
@@ -121,7 +123,7 @@ TARGET=$(git rev-parse --short origin/main)
 echo "[OK] Current code: $CURRENT; target main: $TARGET"
 echo "[OK] Compose valid; TMDB token and API key present (values hidden)."
 echo "[OK] Existing data, backup directory, NPM network, rollback images, and IMDb config found."
-echo "[OK] Deployment installs tracked IMDb config template; daily IMDb updates and quality-gated auto-apply are enabled at 00:00 Asia/Shanghai."
+echo "[OK] Deployment installs tracked IMDb config template; daily IMDb auto-apply and monthly quality-gated theme chart auto-publication are enabled."
 
 if [ "$MODE" = "check" ]; then
   echo "[CHECK ONLY] No files, databases, images, or containers were changed."
@@ -129,7 +131,7 @@ if [ "$MODE" = "check" ]; then
   exit 0
 fi
 
-printf "This will fast-forward main, back up SQLite and IMDb config, migrate the database, ENABLE daily IMDb dataset updates and quality-gated automatic rating writes at 00:00 Asia/Shanghai, and recreate ONLY MovieHub backend, IMDb updater, and frontend. NPM gets a graceful reload, not a restart. Continue? [y/N] "
+printf "This will fast-forward main, back up SQLite and IMDb config, migrate the database, ENABLE daily IMDb dataset updates and quality-gated automatic rating writes at 00:00 Asia/Shanghai, enable monthly quality-gated Horror/Thriller auto-publication, and recreate ONLY MovieHub backend, IMDb updater, and frontend. NPM gets a graceful reload, not a restart. Continue? [y/N] "
 read ANSWER
 [ "$ANSWER" = "y" ] || [ "$ANSWER" = "Y" ] || { echo "Cancelled; nothing deployed."; exit 0; }
 
@@ -326,7 +328,9 @@ assert config["auto_apply"] is True, "IMDb auto-apply must be enabled"
 assert config["run_at"] == "00:00"
 assert config["timezone"] == "Asia/Shanghai"
 assert config["min_index_rows"] == 100000
-print("IMDb updater config verified: daily schedule and quality-gated auto-apply enabled, Asia/Shanghai 00:00.")
+assert config["theme_charts_enabled"] is True, "Monthly theme charts must be enabled"
+assert config["theme_charts_auto_publish"] is True, "Quality-gated automatic theme chart publication must be enabled"
+print("IMDb updater config verified: daily IMDb auto-apply and monthly quality-gated theme chart auto-publication enabled.")
 PY
 
 # NPM caches static proxy_pass hostname resolution until its workers reload.

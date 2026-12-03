@@ -408,6 +408,57 @@ def build_candidates(
         imdb_id for tmdb_id in conflicting_tmdb_ids for imdb_id in tmdb_to_imdb[tmdb_id]
     }
 
+    # Keep a private, one-record-per-IMDb-ID audit trail for every ratings-qualified
+    # title, including records excluded before chart classification.
+    audit_rows: list[dict[str, Any]] = []
+    for imdb_id in sorted(ratings):
+        rating, votes = ratings[imdb_id]
+        basic = basics.get(imdb_id)
+        audit = {
+            "imdb_id": imdb_id,
+            "imdb_rating": rating,
+            "imdb_votes": votes,
+            "title": (basic or {}).get("primaryTitle", ""),
+            "year": (basic or {}).get("startYear", ""),
+            "titleType": (basic or {}).get("titleType", ""),
+            "imdb_genres": (basic or {}).get("genres", ""),
+            "isAdult": (basic or {}).get("isAdult", ""),
+            "tmdb_id": None,
+            "tmdb_genre_ids": [],
+            "included_in": [],
+        }
+        if basic is None:
+            audit["decision"] = "missing_basics"
+        elif basic.get("titleType") != "movie":
+            audit["decision"] = "not_movie"
+        elif "Documentary" in (basic.get("genres") or "").split(","):
+            audit["decision"] = "imdb_documentary"
+        elif imdb_id not in resolved:
+            audit["decision"] = "tmdb_unmatched_or_ambiguous"
+        elif imdb_id in conflicts:
+            audit["decision"] = "conflicting_tmdb_mapping"
+            audit["tmdb_id"] = resolved[imdb_id][0]
+            audit["tmdb_genre_ids"] = (resolved[imdb_id][1].get("genre_ids") or [])
+        else:
+            tmdb_id, tmdb = resolved[imdb_id]
+            genre_ids = sorted(set(tmdb.get("genre_ids") or []))
+            audit["tmdb_id"] = tmdb_id
+            audit["tmdb_genre_ids"] = genre_ids
+            if 99 in genre_ids:
+                audit["decision"] = "tmdb_documentary"
+            else:
+                if 27 in genre_ids:
+                    audit["included_in"].append("horror")
+                if 53 in genre_ids:
+                    audit["included_in"].append("thriller")
+                audit["decision"] = "included" if audit["included_in"] else "not_in_target_genre"
+        audit_rows.append(audit)
+
+    audit_reason_counts: dict[str, int] = {}
+    for audit in audit_rows:
+        reason = str(audit["decision"])
+        audit_reason_counts[reason] = audit_reason_counts.get(reason, 0) + 1
+
     charts: dict[str, list[dict[str, Any]]] = {}
     quality: dict[str, Any] = {}
     for slug, genre_id in TMDB_GENRES.items():
@@ -481,6 +532,9 @@ def build_candidates(
         staging = Path(temp)
         _write_csv(staging / "horror.csv", charts["horror"])
         _write_csv(staging / "thriller.csv", charts["thriller"])
+        with (staging / "audit.jsonl").open("w", encoding="utf-8", newline="\\n") as audit_file:
+            for audit in audit_rows:
+                audit_file.write(json.dumps(audit, ensure_ascii=False, sort_keys=True) + "\\n")
         report = {
             "snapshot_date": snapshot_date,
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -514,12 +568,19 @@ def build_candidates(
             },
             "quality": quality,
             "mapping_cache": mapping_stats,
+            "audit": {
+                "filename": "audit.jsonl",
+                "records": len(audit_rows),
+                "reason_counts": audit_reason_counts,
+                "privacy": "private IMDb-derived data; never commit or publish publicly",
+            },
             "cross_chart_overlap": len({r["imdb_id"] for r in charts["horror"]} & {r["imdb_id"] for r in charts["thriller"]}),
             "conflicting_tmdb_mappings_excluded": len(conflicts),
             "conflicting_tmdb_ids_excluded": len(conflicting_tmdb_ids),
             "artifacts_sha256": {
                 "horror.csv": hashlib.sha256((staging / "horror.csv").read_bytes()).hexdigest(),
                 "thriller.csv": hashlib.sha256((staging / "thriller.csv").read_bytes()).hexdigest(),
+                "audit.jsonl": hashlib.sha256((staging / "audit.jsonl").read_bytes()).hexdigest(),
             },
             "approved": False,
         }
@@ -548,11 +609,12 @@ def build_candidates(
             f"- Cross-chart overlap: {report['cross_chart_overlap']}",
             f"- Conflicting TMDB IDs excluded: {report['conflicting_tmdb_ids_excluded']}",
             f"- Quality warnings: {json.dumps({k: v['warnings'] for k, v in quality.items()}, ensure_ascii=False)}",
-            "- Approval: required; generation never imports or overwrites a live snapshot.",
+            f"- Per-title audit records: {len(audit_rows)} (audit.jsonl)",
+            "- Approval: required by the legacy manual importer; generation never imports or overwrites a live snapshot.",
         ])
         (staging / "DIFF.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-        filenames = ("horror.csv", "thriller.csv", "review-report.json", "DIFF.md")
+        filenames = ("horror.csv", "thriller.csv", "audit.jsonl", "review-report.json", "DIFF.md")
         backups = staging / "backups"
         backups.mkdir()
         existing = {

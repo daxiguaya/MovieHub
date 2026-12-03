@@ -211,3 +211,27 @@ def test_monthly_refresh_failure_preserves_previous_basics_cache(tmp_path, monke
 
     assert cache.read_bytes() == original
     assert not cache.with_suffix(cache.suffix + ".part").exists()
+
+def test_mapping_cache_checkpoints_completed_lookups_before_later_failure(tmp_path, monkeypatch):
+    cache = tmp_path / "mapping-cache.json"
+    imdb_ids = {f"tt{i:07d}" for i in range(1, 102)}
+    calls = []
+
+    def resolve(token, imdb_id):
+        calls.append(imdb_id)
+        if len(calls) == 101:
+            raise RuntimeError("simulated TMDB outage after first checkpoint")
+        numeric_id = int(imdb_id[2:])
+        return numeric_id, {"id": numeric_id, "genre_ids": [27]}
+
+    monkeypatch.setattr(builder, "_resolve_imdb_id", resolve)
+    monkeypatch.setattr(builder.time, "sleep", lambda seconds: None)
+
+    with pytest.raises(RuntimeError, match="simulated TMDB outage"):
+        builder._resolve_all("token", imdb_ids, cache)
+
+    saved = json.loads(cache.read_text(encoding="utf-8"))
+    assert len(saved["entries"]) == 100
+    assert f"tt{1:07d}" in saved["entries"]
+    assert f"tt{100:07d}" in saved["entries"]
+    assert f"tt{101:07d}" not in saved["entries"]

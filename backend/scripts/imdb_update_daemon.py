@@ -421,25 +421,27 @@ def main() -> None:
                     state = read_state()
 
 
-            if config["theme_charts_enabled"] and now.day >= int(config["theme_charts_run_day"]):
-                theme_hour, theme_minute = (int(part) for part in config["theme_charts_run_at"].split(":"))
-                theme_scheduled = now.replace(hour=theme_hour, minute=theme_minute, second=0, microsecond=0)
-                month_key = now.strftime("%Y-%m")
-                last_theme_attempt = attempted.get("theme:" + month_key, 0)
-                if (
-                    now >= theme_scheduled
-                    and state.get("last_successful_date") == key
-                    and state.get("last_theme_candidate_month") != month_key
-                    and time.time() - last_theme_attempt >= retry_seconds
-                ):
-                    attempted["theme:" + month_key] = time.time()
-                    try:
-                        LOG.info("Starting monthly horror/thriller candidate generation for %s", month_key)
-                        result = run_theme_chart_candidates(config, state, now.date())
-                        LOG.info("Monthly theme chart candidates ready for manual review: %s", json.dumps(result, ensure_ascii=False))
-                        state = read_state()
-                    except Exception:
-                        LOG.exception("Monthly theme chart candidate generation failed; will retry")
+
+            if config["theme_charts_enabled"]:
+                if now.day >= int(config["theme_charts_run_day"]):
+                    theme_hour, theme_minute = (int(part) for part in config["theme_charts_run_at"].split(":"))
+                    theme_scheduled = now.replace(hour=theme_hour, minute=theme_minute, second=0, microsecond=0)
+                    month_key = now.strftime("%Y-%m")
+                    last_theme_attempt = attempted.get("theme:" + month_key, 0)
+                    if (
+                        now >= theme_scheduled
+                        and state.get("last_successful_date") == key
+                        and state.get("last_theme_candidate_month") != month_key
+                        and time.time() - last_theme_attempt >= retry_seconds
+                    ):
+                        attempted["theme:" + month_key] = time.time()
+                        try:
+                            LOG.info("Starting monthly horror/thriller candidate generation for %s", month_key)
+                            result = run_theme_chart_candidates(config, state, now.date())
+                            LOG.info("Monthly theme chart candidates ready for manual review: %s", json.dumps(result, ensure_ascii=False))
+                            state = read_state()
+                        except Exception:
+                            LOG.exception("Monthly theme chart candidate generation failed; will retry")
 
                 refresh_hour, refresh_minute = (
                     int(part) for part in config["theme_charts_mapping_refresh_at"].split(":")

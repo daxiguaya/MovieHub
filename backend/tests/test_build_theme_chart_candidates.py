@@ -81,7 +81,17 @@ def test_imdb_first_builder_uses_all_qualified_ids_and_writes_review_only_pair(t
     assert (output / "horror.csv").is_file()
     assert (output / "thriller.csv").is_file()
     assert (output / "DIFF.md").is_file()
-    assert json.loads((output / "review-report.json").read_text())["approved"] is False
+    assert (output / "audit.jsonl").is_file()
+    audit_rows = [json.loads(line) for line in (output / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(audit_rows) == 6
+    assert {row["imdb_id"] for row in audit_rows} == {
+        "tt0000001", "tt0000002", "tt0000003", "tt0000004", "tt0000005", "tt0000006"
+    }
+    assert {row["imdb_id"]: row["decision"] for row in audit_rows}["tt0000006"] == "not_movie"
+    saved_report = json.loads((output / "review-report.json").read_text())
+    assert saved_report["approved"] is False
+    assert saved_report["audit"]["records"] == 6
+    assert "audit.jsonl" in saved_report["artifacts_sha256"]
 
     with (output / "horror.csv").open(encoding="utf-8", newline="") as handle:
         horror = list(csv.DictReader(handle))

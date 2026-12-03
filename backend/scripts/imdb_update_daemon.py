@@ -35,16 +35,16 @@ LOG = logging.getLogger("moviehub.imdb_update")
 
 def load_config() -> dict:
     defaults = {
-        "enabled": True,
+        "enabled": False,
         "run_at": "00:00",
         "timezone": "Asia/Shanghai",
-        "auto_apply": True,
+        "auto_apply": False,
         "min_matched": 10,
         "min_index_rows": 100000,
         "backup_keep": 7,
         "retry_minutes": 15,
         "theme_charts_enabled": False,
-        "theme_charts_auto_publish": True,
+        "theme_charts_auto_publish": False,
         "theme_charts_run_day": 1,
         "theme_charts_run_at": "02:00",
         "theme_charts_max_pages": 20,
@@ -54,6 +54,10 @@ def load_config() -> dict:
         "theme_charts_mapping_refresh_batch_size": 100,
     }
     if not CONFIG_PATH.is_file():
+        LOG.warning(
+            "IMDb updater config is missing at %s; all scheduled jobs and automatic writes remain disabled",
+            CONFIG_PATH,
+        )
         return defaults
     raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):

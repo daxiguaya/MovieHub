@@ -5,7 +5,7 @@ import asyncio
 import logging
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from app.limiter import limiter
 from app.routers.movies import _download_poster_image
@@ -140,8 +140,8 @@ async def get_theme_chart_poster(request: Request, tmdb_id: int):
         )
     except (OSError, ValueError):
         logger.exception("Unable to save theme poster for TMDB %s", tmdb_id)
-        return FileResponse(
-            path=__import__("io").BytesIO(content),
+        return Response(
+            content=content,
             media_type=content_type,
             headers={"Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff"},
         )

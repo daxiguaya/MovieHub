@@ -145,5 +145,5 @@ the review generation fails closed.
 
 At the current roughly 3,000-title candidate scale, 100 lookups per day rotates the
 cache in about 30 days, leaving margin inside the 45-day hard TTL. If the eligible
-mapping set grows materially beyond 4,500 entries, increase the daily batch size
+mapping set grows materially beyond 4,000 entries, increase the daily batch size
 before relying on the same refresh interval.

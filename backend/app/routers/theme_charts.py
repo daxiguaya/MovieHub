@@ -5,8 +5,11 @@ import asyncio
 import logging
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 
 from app.limiter import limiter
+from app.routers.movies import _download_poster_image
+from app.services.theme_poster_service import theme_poster_cache_service
 from app.services import theme_chart_service
 from app.services.tmdb_client import DETAIL_TTL, tmdb_client
 
@@ -91,3 +94,64 @@ async def get_theme_chart(
             status_code=503,
             detail="Theme chart data is not initialized or failed validation",
         ) from exc
+
+
+@router.get("/{tmdb_id:int}/poster", response_model=None)
+@limiter.limit("60/minute")
+async def get_theme_chart_poster(request: Request, tmdb_id: int):
+    """Serve a locally cached poster for a current theme-chart member."""
+    if tmdb_id < 1:
+        raise HTTPException(status_code=404, detail="Poster not found")
+
+    cached = await asyncio.to_thread(
+        theme_poster_cache_service.get_cached_poster, tmdb_id
+    )
+    if cached:
+        path, content_type = cached
+        return FileResponse(
+            path=path,
+            media_type=content_type,
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "X-Cache": "HIT",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    detail = await asyncio.to_thread(
+        theme_chart_service.get_movie_detail, tmdb_id, "zh-CN"
+    )
+    metadata = detail.get("payload") if detail else None
+    poster_path = metadata.get("poster_path") if isinstance(metadata, dict) else None
+    if not isinstance(poster_path, str) or not poster_path.startswith("/"):
+        raise HTTPException(status_code=404, detail="Poster not available")
+
+    # The URL host and size are fixed; only a validated TMDB poster path is used.
+    downloaded = await _download_poster_image(
+        "https://image.tmdb.org/t/p/w342" + poster_path
+    )
+    if downloaded is None:
+        raise HTTPException(status_code=502, detail="Failed to fetch a valid poster image")
+
+    content, content_type = downloaded
+    try:
+        path = await asyncio.to_thread(
+            theme_poster_cache_service.save_poster, tmdb_id, content, content_type
+        )
+    except (OSError, ValueError):
+        logger.exception("Unable to save theme poster for TMDB %s", tmdb_id)
+        return FileResponse(
+            path=__import__("io").BytesIO(content),
+            media_type=content_type,
+            headers={"Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff"},
+        )
+
+    return FileResponse(
+        path=path,
+        media_type=content_type,
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "X-Cache": "MISS",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

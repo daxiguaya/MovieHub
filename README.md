@@ -127,13 +127,13 @@ Do not initialize a production database over an existing database. Do not point 
 
 The updater's runtime configuration is mounted from `MOVIEHUB_IMDB_CONFIG_DIR` (default `./config`) as `/config/imdb-update.json`. The NAS example points this to `/volume1/docker/moviehub/config`. The runtime file is outside the Git checkout so ordinary pulls do not replace it.
 
-The checked-in deployment template `deploy/imdb-update.json.example` currently enables daily IMDb dataset checks and automatic application after quality gates. It also enables monthly horror/thriller candidate generation. The daemon's default for `theme_charts_auto_publish` is **true** even when that key is omitted, so the current template results in quality-gated automatic publication as well. The separate tracked `deploy/imdb-update.json` also has `enabled=true` and `auto_apply=true`.
+The checked-in deployment template `deploy/imdb-update.json.example` explicitly enables daily IMDb dataset checks, automatic application after quality gates, monthly horror/thriller candidate generation, and quality-gated automatic publication. The separate tracked `deploy/imdb-update.json` enables daily checks and automatic rating application, but omits `theme_charts_auto_publish`; with the safe default below, automatic publication is disabled unless explicitly enabled in the runtime JSON.
 
-**Important safety caveats in the current code:**
+**Important safety behavior:**
 
-- If `/config/imdb-update.json` is missing, the daemon currently falls back to built-in defaults with `enabled=true` and `auto_apply=true`. Compose does not itself prevent the updater container from starting without the file. Keep a valid runtime config file mounted and verify it before starting the updater.
-- `sh deploy/rollout_online_discovery.sh --deploy` backs up the mounted runtime config, then installs the tracked `deploy/imdb-update.json.example` over it. This deliberately resets runtime updater settings to the repository template, including automatic rating writes and monthly theme-chart auto-publication. Review this behavior and the config diff before running the rollout; do not assume your local settings are preserved.
-- The active NAS-mounted config cannot be inferred from the Git repository. Verify `/volume1/docker/moviehub/config/imdb-update.json` on the NAS before relying on the schedule or publication mode.
+- If `/config/imdb-update.json` is missing, the daemon now fails closed: `enabled`, `auto_apply`, `theme_charts_enabled`, and `theme_charts_auto_publish` all default to `false`. The updater stays idle and logs a warning instead of performing scheduled work or writes.
+- `sh deploy/rollout_online_discovery.sh --deploy` backs up the current mounted runtime config and preserves it. It no longer installs the tracked example template over the NAS file. The repository template is validated during preflight but is not copied into the runtime directory.
+- The active NAS-mounted config cannot be inferred from the Git repository. Verify `/volume1/docker/moviehub/config/imdb-update.json` on the NAS before relying on the schedule or publication mode. Existing explicit settings remain effective after deployment.
 
 The updater validates the downloaded official snapshot and applies minimum-match/row-count quality gates before writes. Local IMDb rating fields and the full local ratings index are updated from the official dataset; theme-chart candidates are generated separately and published according to the explicit auto-publish setting. See [IMDb ratings](docs/IMDB-RATINGS.md) and [IMDb theme charts](docs/IMDb-THEME-CHARTS.md).
 

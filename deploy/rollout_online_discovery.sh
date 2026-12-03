@@ -123,7 +123,7 @@ TARGET=$(git rev-parse --short origin/main)
 echo "[OK] Current code: $CURRENT; target main: $TARGET"
 echo "[OK] Compose valid; TMDB token and API key present (values hidden)."
 echo "[OK] Existing data, backup directory, NPM network, rollback images, and IMDb config found."
-echo "[OK] Deployment installs tracked IMDb config template; daily IMDb updates and quality-gated auto-apply are enabled at 00:00 Asia/Shanghai."
+echo "[OK] Deployment installs tracked IMDb config template; daily IMDb auto-apply and monthly quality-gated theme chart auto-publication are enabled."
 
 if [ "$MODE" = "check" ]; then
   echo "[CHECK ONLY] No files, databases, images, or containers were changed."
@@ -131,7 +131,7 @@ if [ "$MODE" = "check" ]; then
   exit 0
 fi
 
-printf "This will fast-forward main, back up SQLite and IMDb config, migrate the database, ENABLE daily IMDb dataset updates and quality-gated automatic rating writes at 00:00 Asia/Shanghai, and recreate ONLY MovieHub backend, IMDb updater, and frontend. NPM gets a graceful reload, not a restart. Continue? [y/N] "
+printf "This will fast-forward main, back up SQLite and IMDb config, migrate the database, ENABLE daily IMDb dataset updates and quality-gated automatic rating writes at 00:00 Asia/Shanghai, enable monthly quality-gated Horror/Thriller auto-publication, and recreate ONLY MovieHub backend, IMDb updater, and frontend. NPM gets a graceful reload, not a restart. Continue? [y/N] "
 read ANSWER
 [ "$ANSWER" = "y" ] || [ "$ANSWER" = "Y" ] || { echo "Cancelled; nothing deployed."; exit 0; }
 

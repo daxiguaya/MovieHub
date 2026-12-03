@@ -95,7 +95,7 @@ The private output is written under:
 
 The official IMDb basics file is cached outside the dated output directories under `/data/discovery/theme-chart-candidates/.source-cache/title.basics.tsv.gz`. It is refreshed on each scheduled monthly candidate run by default; set `theme_charts_refresh_basics` to `false` only if you deliberately want to reuse the last verified copy. Candidate files and IMDb-derived material must remain private and must never be committed to GitHub.
 
-Generation is review-only: it never changes the live theme-chart database. Inspect both CSVs, `review-report.json` (including mapping conflicts, thresholds, duplicate checks, count warnings and SHA-256 checksums), and `DIFF.md`. Only after completing that review, set `approved` to `true` in the report. Then run the explicit import:
+Generation is review-only: it never changes the live theme-chart database. In `review-report.json`, `eligibility_audit` contains global exclusions and mapping failures counted once across the candidate universe; each `quality.<chart>.rejected` contains only that chart's genre-specific exclusions. This avoids duplicating global counts under both charts. Inspect both CSVs, the report (including mapping conflicts, thresholds, duplicate checks, count warnings and SHA-256 checksums), and `DIFF.md`. Only after completing that review, set `approved` to `true` in the report. Then run the explicit import:
 
 ```sh
 cd /volume1/docker/moviehub

@@ -233,8 +233,10 @@ def _resolve_all(
     resolved: dict[str, tuple[int, dict[str, Any]]] = {}
     stats = {"cache_hits": 0, "resolved_via_find": 0, "unmatched_or_ambiguous": 0}
     changed = False
+    processed_since_checkpoint = 0
 
     for imdb_id in sorted(imdb_ids):
+        processed_since_checkpoint += 1
         entry = entries.get(imdb_id)
         if entry and _fresh_cache_entry(entry, current):
             stats["cache_hits"] += 1
@@ -256,6 +258,13 @@ def _resolve_all(
             resolved[imdb_id] = (tmdb_id, movie)
         changed = True
         time.sleep(0.1)
+
+        # Persist progress periodically so a later API/network failure does not
+        # discard the entire month's completed exact-ID lookup work.
+        if changed and processed_since_checkpoint >= 100:
+            _save_mapping_cache(cache_path, entries)
+            changed = False
+            processed_since_checkpoint = 0
 
     # Remove IDs that no longer meet IMDb's current ratings threshold.
     for stale_id in set(entries) - imdb_ids:

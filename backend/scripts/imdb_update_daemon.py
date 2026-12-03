@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 from app.database import get_db_path
 from scripts.import_imdb_ratings import IMDB_RATINGS_URL, import_imdb_ratings
 from scripts.import_imdb_rating_index import import_imdb_rating_index
-from scripts.build_theme_chart_candidates import build_candidates
+from scripts.build_theme_chart_candidates import build_candidates, refresh_mapping_cache_batch, MAPPING_CACHE_NAME
 from app.config import settings
 
 CONFIG_PATH = Path(os.environ.get("IMDB_UPDATE_CONFIG", "/config/imdb-update.json"))
@@ -48,6 +48,8 @@ def load_config() -> dict:
         "theme_charts_max_pages": 20,
         "theme_charts_min_tmdb_votes": 1000,
         "theme_charts_refresh_basics": True,
+        "theme_charts_mapping_refresh_at": "03:00",
+        "theme_charts_mapping_refresh_batch_size": 100,
     }
     if not CONFIG_PATH.is_file():
         return defaults
@@ -57,7 +59,7 @@ def load_config() -> dict:
     config = {**defaults, **raw}
     if not isinstance(config["enabled"], bool) or not isinstance(config["auto_apply"], bool) or not isinstance(config["theme_charts_enabled"], bool) or not isinstance(config["theme_charts_refresh_basics"], bool):
         raise ValueError("enabled, auto_apply, theme_charts_enabled and theme_charts_refresh_basics must be JSON booleans")
-    for key in ("run_at", "theme_charts_run_at"):
+    for key in ("run_at", "theme_charts_run_at", "theme_charts_mapping_refresh_at"):
         hour, minute = (int(part) for part in config[key].split(":"))
         if not (0 <= hour <= 23 and 0 <= minute <= 59):
             raise ValueError(f"{key} must use HH:MM")
@@ -67,6 +69,8 @@ def load_config() -> dict:
         raise ValueError("theme_charts_max_pages must be between 1 and 500")
     if int(config["theme_charts_min_tmdb_votes"]) < 0:
         raise ValueError("theme_charts_min_tmdb_votes cannot be negative")
+    if not 1 <= int(config["theme_charts_mapping_refresh_batch_size"]) <= 1000:
+        raise ValueError("theme_charts_mapping_refresh_batch_size must be between 1 and 1000")
     ZoneInfo(config["timezone"])
     if int(config["min_matched"]) < 1 or int(config["min_index_rows"]) < 1 or int(config["backup_keep"]) < 1:
         raise ValueError("min_matched, min_index_rows and backup_keep must be positive")
@@ -363,6 +367,25 @@ def run_theme_chart_candidates(config: dict, state: dict, today: date) -> dict:
     return result
 
 
+
+def run_theme_chart_mapping_cache_refresh(config: dict, state: dict, today: date) -> dict:
+    """Refresh a bounded batch of old mappings without rebuilding candidates."""
+    if not settings.tmdb_api_read_token:
+        raise RuntimeError("TMDB_API_READ_TOKEN is required for theme mapping cache maintenance")
+    source_cache = Path(settings.data_dir) / "discovery" / "theme-chart-candidates" / ".source-cache"
+    result = refresh_mapping_cache_batch(
+        settings.tmdb_api_read_token,
+        index_database_path(),
+        source_cache / MAPPING_CACHE_NAME,
+        min_rating=7.0,
+        min_votes=25000,
+        batch_size=int(config["theme_charts_mapping_refresh_batch_size"]),
+    )
+    state["last_theme_mapping_refresh_date"] = today.isoformat()
+    state["last_theme_mapping_refresh_result"] = result
+    write_state(state)
+    return result
+
 def main() -> None:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
     LOG.info("IMDb updater started; config=%s", CONFIG_PATH)
@@ -397,22 +420,50 @@ def main() -> None:
                     LOG.info("IMDb update result: %s", json.dumps(result, ensure_ascii=False))
                     state = read_state()
 
-            if config["theme_charts_enabled"] and now.day >= int(config["theme_charts_run_day"]):
-                theme_hour, theme_minute = (int(part) for part in config["theme_charts_run_at"].split(":"))
-                theme_scheduled = now.replace(hour=theme_hour, minute=theme_minute, second=0, microsecond=0)
-                month_key = now.strftime("%Y-%m")
-                last_theme_attempt = attempted.get("theme:" + month_key, 0)
-                # Build from the latest successful daily IMDb index refresh.
+
+
+            if config["theme_charts_enabled"]:
+                if now.day >= int(config["theme_charts_run_day"]):
+                    theme_hour, theme_minute = (int(part) for part in config["theme_charts_run_at"].split(":"))
+                    theme_scheduled = now.replace(hour=theme_hour, minute=theme_minute, second=0, microsecond=0)
+                    month_key = now.strftime("%Y-%m")
+                    last_theme_attempt = attempted.get("theme:" + month_key, 0)
+                    if (
+                        now >= theme_scheduled
+                        and state.get("last_successful_date") == key
+                        and state.get("last_theme_candidate_month") != month_key
+                        and time.time() - last_theme_attempt >= retry_seconds
+                    ):
+                        attempted["theme:" + month_key] = time.time()
+                        try:
+                            LOG.info("Starting monthly horror/thriller candidate generation for %s", month_key)
+                            result = run_theme_chart_candidates(config, state, now.date())
+                            LOG.info("Monthly theme chart candidates ready for manual review: %s", json.dumps(result, ensure_ascii=False))
+                            state = read_state()
+                        except Exception:
+                            LOG.exception("Monthly theme chart candidate generation failed; will retry")
+
+                refresh_hour, refresh_minute = (
+                    int(part) for part in config["theme_charts_mapping_refresh_at"].split(":")
+                )
+                refresh_scheduled = now.replace(
+                    hour=refresh_hour, minute=refresh_minute, second=0, microsecond=0
+                )
+                last_mapping_attempt = attempted.get("theme-mapping:" + key, 0)
                 if (
-                    now >= theme_scheduled
-                    and state.get("last_successful_date") == key
-                    and state.get("last_theme_candidate_month") != month_key
-                    and time.time() - last_theme_attempt >= retry_seconds
+                    now >= refresh_scheduled
+                    and index_database_path().is_file()
+                    and state.get("last_theme_candidate_date") != key
+                    and state.get("last_theme_mapping_refresh_date") != key
+                    and time.time() - last_mapping_attempt >= retry_seconds
                 ):
-                    attempted["theme:" + month_key] = time.time()
-                    LOG.info("Starting monthly horror/thriller candidate generation for %s", month_key)
-                    result = run_theme_chart_candidates(config, state, now.date())
-                    LOG.info("Monthly theme chart candidates ready for manual review: %s", json.dumps(result, ensure_ascii=False))
+                    attempted["theme-mapping:" + key] = time.time()
+                    try:
+                        LOG.info("Starting bounded daily IMDb→TMDB mapping cache refresh for %s", key)
+                        result = run_theme_chart_mapping_cache_refresh(config, state, now.date())
+                        LOG.info("Daily theme mapping cache refresh completed: %s", json.dumps(result, ensure_ascii=False))
+                    except Exception:
+                        LOG.exception("Daily theme mapping cache refresh failed; will retry")
         except Exception:
             LOG.exception("IMDb scheduled update failed; will retry")
         time.sleep(30)

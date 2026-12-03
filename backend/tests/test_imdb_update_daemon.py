@@ -374,6 +374,48 @@ def test_monthly_theme_candidate_runner_only_generates_review_artifacts(tmp_path
     assert state["last_theme_candidate_date"] == "2027-01-01"
 
 
+
+def test_mapping_cache_refresh_schedule_defaults_are_bounded(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater, "CONFIG_PATH", tmp_path / "missing.json")
+    config = updater.load_config()
+    assert config["theme_charts_mapping_refresh_at"] == "03:00"
+    assert config["theme_charts_mapping_refresh_batch_size"] == 100
+
+
+def test_mapping_cache_refresh_runner_uses_existing_cache_and_persists_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater.settings, "data_dir", tmp_path)
+    monkeypatch.setattr(updater.settings, "tmdb_api_read_token", "test-token")
+    monkeypatch.setattr(updater, "index_database_path", lambda: tmp_path / "ratings.sqlite3")
+    monkeypatch.setattr(updater, "write_state", lambda state: None)
+    calls = []
+    monkeypatch.setattr(
+        updater, "refresh_mapping_cache_batch",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or {
+            "selected": 100, "refreshed": 100, "unmatched_or_ambiguous": 0
+        },
+    )
+    state = {}
+    result = updater.run_theme_chart_mapping_cache_refresh(
+        {"theme_charts_mapping_refresh_batch_size": 100},
+        state,
+        date(2027, 1, 2),
+    )
+    assert result["refreshed"] == 100
+    assert calls[0][0][1] == tmp_path / "ratings.sqlite3"
+    assert calls[0][0][2] == (
+        tmp_path / "discovery" / "theme-chart-candidates" / ".source-cache" / updater.MAPPING_CACHE_NAME
+    )
+    assert calls[0][1]["batch_size"] == 100
+    assert state["last_theme_mapping_refresh_date"] == "2027-01-02"
+
+
+def test_mapping_cache_refresh_config_rejects_unbounded_batch_size(tmp_path, monkeypatch):
+    path = tmp_path / "imdb-update.json"
+    path.write_text(json.dumps({"theme_charts_mapping_refresh_batch_size": 1001}), encoding="utf-8")
+    monkeypatch.setattr(updater, "CONFIG_PATH", path)
+    with pytest.raises(ValueError, match="theme_charts_mapping_refresh_batch_size"):
+        updater.load_config()
+
 def test_theme_candidate_config_rejects_invalid_day(tmp_path, monkeypatch):
     config_path = tmp_path / "imdb-update.json"
     config_path.write_text(json.dumps({"theme_charts_run_day": 31}), encoding="utf-8")

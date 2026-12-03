@@ -1,16 +1,15 @@
-"""Build reviewed IMDb horror/thriller chart candidates from TMDB Discover.
+"""Build private, reviewed Horror/Thriller candidates from IMDb-qualified titles.
 
-This command never writes to MovieHub databases. It uses TMDB Discover for
-candidate identities, TMDB external_ids for exact IMDb IDs, IMDb's official
-title.basics dataset for title/type/genre metadata, and the private local IMDb
-ratings index for ratings/votes. Outputs are private review artifacts.
+IMDb ratings and title.basics define eligibility. TMDB is used only to resolve
+an exact IMDb ID to one movie and to classify that movie's genres/metadata.
+This command never writes to MovieHub databases or approves/imports snapshots.
 """
 from __future__ import annotations
 
 import argparse
 import csv
-import hashlib
 import gzip
+import hashlib
 import json
 import os
 import shutil
@@ -20,7 +19,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +29,9 @@ TMDB_API = "https://api.themoviedb.org/3"
 TMDB_GENRES = {"horror": 27, "thriller": 53}
 BASICS_URL = "https://datasets.imdbws.com/title.basics.tsv.gz"
 RATINGS_INDEX_DEFAULT = Path(settings.data_dir) / "db" / "imdb-ratings.sqlite3"
+MAPPING_CACHE_NAME = "imdb-tmdb-mappings-v2.json"
+MAPPING_CACHE_VERSION = 2
+MAPPING_CACHE_TTL_DAYS = 45
 CSV_FIELDS = [
     "imdb_id", "title", "year", "imdb_rating", "imdb_votes", "imdb_genres",
     "titleType", "isAdult", "tmdb_id", "tmdb_title",
@@ -89,7 +91,6 @@ def _download_basics(cache_path: Path, *, refresh: bool = False) -> Path:
             shutil.copyfileobj(response, output, length=1024 * 1024)
         if partial.stat().st_size <= 1024:
             raise ValueError("Downloaded IMDb title.basics dataset is unexpectedly small")
-        # Validate the schema and full gzip/CRC before replacing a known-good cache.
         _validate_basics_download(partial)
         os.replace(partial, cache_path)
     except Exception:
@@ -98,55 +99,31 @@ def _download_basics(cache_path: Path, *, refresh: bool = False) -> Path:
     return cache_path
 
 
-def _discover_candidates(token: str, genre_id: int, max_pages: int, min_tmdb_votes: int) -> dict[int, dict[str, Any]]:
-    found: dict[int, dict[str, Any]] = {}
-    for page in range(1, max_pages + 1):
-        payload = _tmdb_get("/discover/movie", {
-            "include_adult": "true",
-            "include_video": "false",
-            "language": "en-US",
-            "page": page,
-            "sort_by": "vote_count.desc",
-            "vote_count.gte": min_tmdb_votes,
-            "with_genres": genre_id,
-        }, token)
-        results = payload.get("results")
-        if not isinstance(results, list):
-            raise ValueError("TMDB Discover response is missing results")
-        for item in results:
-            if not isinstance(item, dict):
-                continue
-            tmdb_id = item.get("id")
-            genres = item.get("genre_ids") or []
-            if isinstance(tmdb_id, int) and genre_id in genres:
-                found[tmdb_id] = item
-        total_pages = int(payload.get("total_pages") or page)
-        if page >= min(max_pages, total_pages):
-            break
-        time.sleep(0.25)
+def _load_eligible_ratings(
+    path: Path, min_rating: float, min_votes: int
+) -> dict[str, tuple[float, int]]:
+    """Read all IMDb-qualified IDs from the full local ratings index."""
+    if not path.is_file():
+        raise FileNotFoundError(f"IMDb ratings index not found: {path}")
+    found: dict[str, tuple[float, int]] = {}
+    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+    try:
+        for imdb_id, rating, votes in connection.execute(
+            "SELECT imdb_id, rating, vote_count FROM ratings "
+            "WHERE rating >= ? AND vote_count >= ? ORDER BY imdb_id",
+            (min_rating, min_votes),
+        ):
+            found[str(imdb_id)] = (float(rating), int(votes))
+    finally:
+        connection.close()
     return found
 
 
-def _resolve_imdb_ids(token: str, candidates: dict[int, dict[str, Any]]) -> tuple[dict[str, tuple[int, dict[str, Any]]], list[int]]:
-    resolved: dict[str, tuple[int, dict[str, Any]]] = {}
-    no_external_id: list[int] = []
-    for index, (tmdb_id, item) in enumerate(candidates.items(), start=1):
-        payload = _tmdb_get(f"/movie/{tmdb_id}/external_ids", {}, token)
-        imdb_id = str(payload.get("imdb_id") or "").strip()
-        if not imdb_id.startswith("tt") or not imdb_id[2:].isdigit():
-            no_external_id.append(tmdb_id)
-        elif imdb_id in resolved and resolved[imdb_id][0] != tmdb_id:
-            # Keep the conflict visible; the caller will exclude it from both lists.
-            resolved[imdb_id] = (-1, {"conflict_tmdb_ids": [resolved[imdb_id][0], tmdb_id]})
-        else:
-            resolved[imdb_id] = (tmdb_id, item)
-        # Keep external-ID lookups deliberately below common provider rate limits.
-        time.sleep(0.1)
-    return resolved, no_external_id
-
-
 def _load_basics(path: Path, wanted_ids: set[str]) -> dict[str, dict[str, str]]:
+    """Scan official Basics once and retain only IMDb-qualified IDs."""
     matches: dict[str, dict[str, str]] = {}
+    if not wanted_ids:
+        return matches
     with gzip.open(path, "rt", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
         required = {"tconst", "titleType", "primaryTitle", "startYear", "isAdult", "genres"}
@@ -161,27 +138,198 @@ def _load_basics(path: Path, wanted_ids: set[str]) -> dict[str, dict[str, str]]:
     return matches
 
 
-def _load_ratings(path: Path, imdb_ids: set[str]) -> dict[str, tuple[float, int]]:
+def _load_mapping_cache(path: Path) -> dict[str, Any]:
     if not path.is_file():
-        raise FileNotFoundError(f"IMDb ratings index not found: {path}")
-    if not imdb_ids:
-        return {}
-    found: dict[str, tuple[float, int]] = {}
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+        return {"version": MAPPING_CACHE_VERSION, "entries": {}}
     try:
-        ids = sorted(imdb_ids)
-        for offset in range(0, len(ids), 800):
-            batch = ids[offset:offset + 800]
-            placeholders = ",".join("?" for _ in batch)
-            for imdb_id, rating, votes in connection.execute(
-                f"SELECT imdb_id, rating, vote_count FROM ratings WHERE imdb_id IN ({placeholders})",
-                batch,
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or payload.get("version") != MAPPING_CACHE_VERSION or not isinstance(payload.get("entries"), dict):
+            return {"version": MAPPING_CACHE_VERSION, "entries": {}}
+        entries = {}
+        for imdb_id, entry in payload["entries"].items():
+            movie = entry.get("movie") if isinstance(entry, dict) else None
+            tmdb_id = entry.get("tmdb_id") if isinstance(entry, dict) else None
+            genre_ids = movie.get("genre_ids") if isinstance(movie, dict) else None
+            if (
+                isinstance(imdb_id, str) and imdb_id.startswith("tt")
+                and isinstance(entry, dict)
+                and isinstance(tmdb_id, int) and not isinstance(tmdb_id, bool)
+                and isinstance(entry.get("cached_at"), str)
+                and isinstance(movie, dict) and movie.get("id") == tmdb_id
+                and isinstance(genre_ids, list)
+                and all(isinstance(genre_id, int) and not isinstance(genre_id, bool) for genre_id in genre_ids)
             ):
-                found[imdb_id] = (float(rating), int(votes))
-    finally:
-        connection.close()
-    return found
+                entries[imdb_id] = entry
+        return {"version": MAPPING_CACHE_VERSION, "entries": entries}
+    except (OSError, ValueError, TypeError):
+        # A damaged cache is disposable; source qualification and exact matching
+        # are repeated rather than trusting a partial cache.
+        return {"version": MAPPING_CACHE_VERSION, "entries": {}}
 
+
+def _save_mapping_cache(path: Path, entries: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps({"version": MAPPING_CACHE_VERSION, "entries": entries}, ensure_ascii=False, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(temporary, path)
+
+
+def _fresh_cache_entry(entry: dict[str, Any], now: datetime) -> bool:
+    try:
+        cached_at = datetime.fromisoformat(entry["cached_at"])
+        if cached_at.tzinfo is None:
+            cached_at = cached_at.replace(tzinfo=timezone.utc)
+        age = now - cached_at
+        return timedelta(0) <= age <= timedelta(days=MAPPING_CACHE_TTL_DAYS)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _resolve_imdb_id(
+    token: str, imdb_id: str
+) -> tuple[int, dict[str, Any]] | None:
+    """Resolve an IMDb ID only when TMDB returns exactly one movie result."""
+    payload = _tmdb_get(f"/find/{urllib.parse.quote(imdb_id)}", {"external_source": "imdb_id"}, token)
+    results = payload.get("movie_results")
+    if not isinstance(results, list):
+        raise ValueError(f"TMDB Find response for {imdb_id} is missing movie_results")
+    if len(results) != 1:
+        return None
+    movie = results[0]
+    tmdb_id = movie.get("id") if isinstance(movie, dict) else None
+    genre_ids = movie.get("genre_ids") if isinstance(movie, dict) else None
+    if (
+        not isinstance(tmdb_id, int)
+        or not isinstance(genre_ids, list)
+        or not all(isinstance(value, int) and not isinstance(value, bool) for value in genre_ids)
+    ):
+        raise ValueError(f"TMDB Find returned an invalid unique movie result for {imdb_id}")
+    # Persist only fields needed for classification/display metadata. In
+    # particular, do not cache overview text or unrelated provider fields.
+    compact_movie = {
+        "id": tmdb_id,
+        "genre_ids": sorted(set(genre_ids)),
+        "title": str(movie.get("title") or ""),
+        "original_title": str(movie.get("original_title") or ""),
+        "release_date": str(movie.get("release_date") or ""),
+    }
+    return tmdb_id, compact_movie
+
+
+def _resolve_all(
+    token: str,
+    imdb_ids: set[str],
+    cache_path: Path,
+    *,
+    now: datetime | None = None,
+) -> tuple[dict[str, tuple[int, dict[str, Any]]], dict[str, int]]:
+    """Use a bounded cache; expired/missing entries are re-resolved by exact IMDb ID."""
+    current = now or datetime.now(timezone.utc)
+    cache = _load_mapping_cache(cache_path)
+    entries = cache["entries"]
+    resolved: dict[str, tuple[int, dict[str, Any]]] = {}
+    stats = {"cache_hits": 0, "resolved_via_find": 0, "unmatched_or_ambiguous": 0}
+    changed = False
+    processed_since_checkpoint = 0
+
+    for imdb_id in sorted(imdb_ids):
+        processed_since_checkpoint += 1
+        entry = entries.get(imdb_id)
+        if entry and _fresh_cache_entry(entry, current):
+            stats["cache_hits"] += 1
+            resolved[imdb_id] = (entry["tmdb_id"], entry["movie"])
+            if changed and processed_since_checkpoint >= 100:
+                _save_mapping_cache(cache_path, entries)
+                changed = False
+                processed_since_checkpoint = 0
+            continue
+
+        match = _resolve_imdb_id(token, imdb_id)
+        stats["resolved_via_find"] += 1
+        if match is None:
+            entries.pop(imdb_id, None)
+            stats["unmatched_or_ambiguous"] += 1
+        else:
+            tmdb_id, movie = match
+            entries[imdb_id] = {
+                "tmdb_id": tmdb_id,
+                "cached_at": current.isoformat(),
+                "movie": movie,
+            }
+            resolved[imdb_id] = (tmdb_id, movie)
+        changed = True
+        time.sleep(0.1)
+
+        # Persist progress periodically so a later API/network failure does not
+        # discard the entire month's completed exact-ID lookup work.
+        if changed and processed_since_checkpoint >= 100:
+            _save_mapping_cache(cache_path, entries)
+            changed = False
+            processed_since_checkpoint = 0
+
+    # Remove IDs that no longer meet IMDb's current ratings threshold.
+    for stale_id in set(entries) - imdb_ids:
+        entries.pop(stale_id, None)
+        changed = True
+    if changed:
+        _save_mapping_cache(cache_path, entries)
+    return resolved, stats
+
+
+
+def refresh_mapping_cache_batch(token: str, ratings_index: Path, cache_path: Path, *, min_rating: float = 7.0, min_votes: int = 25000, batch_size: int = 100, now: datetime | None = None) -> dict[str, int]:
+    """Refresh the oldest cached mappings in a bounded daily batch."""
+    if batch_size < 1:
+        raise ValueError("mapping cache refresh batch_size must be positive")
+    current = now or datetime.now(timezone.utc)
+    qualified_ids = set(_load_eligible_ratings(ratings_index, min_rating, min_votes))
+    entries = _load_mapping_cache(cache_path)["entries"]
+    removed = 0
+    for imdb_id in set(entries) - qualified_ids:
+        entries.pop(imdb_id, None)
+        removed += 1
+    if removed:
+        _save_mapping_cache(cache_path, entries)
+
+    def oldest_first(imdb_id: str) -> tuple[datetime, str]:
+        try:
+            cached_at = datetime.fromisoformat(entries[imdb_id]["cached_at"])
+            if cached_at.tzinfo is None:
+                cached_at = cached_at.replace(tzinfo=timezone.utc)
+            return cached_at.astimezone(timezone.utc), imdb_id
+        except (KeyError, TypeError, ValueError):
+            return datetime.min.replace(tzinfo=timezone.utc), imdb_id
+
+    selected = sorted((imdb_id for imdb_id in entries if imdb_id in qualified_ids), key=oldest_first)[:batch_size]
+    stats = {"cache_entries_before": len(entries) + removed, "removed_no_longer_eligible": removed, "selected": len(selected), "refreshed": 0, "unmatched_or_ambiguous": 0, "cache_entries_after": len(entries)}
+    changed = False
+    try:
+        for index, imdb_id in enumerate(selected, start=1):
+            match = _resolve_imdb_id(token, imdb_id)
+            if match is None:
+                entries.pop(imdb_id, None)
+                stats["unmatched_or_ambiguous"] += 1
+            else:
+                tmdb_id, movie = match
+                entries[imdb_id] = {"tmdb_id": tmdb_id, "cached_at": current.isoformat(), "movie": movie}
+                stats["refreshed"] += 1
+            changed = True
+            if index % 25 == 0:
+                _save_mapping_cache(cache_path, entries)
+                changed = False
+            time.sleep(0.3)
+    except Exception:
+        if changed:
+            _save_mapping_cache(cache_path, entries)
+        raise
+    if changed:
+        _save_mapping_cache(cache_path, entries)
+    stats["cache_entries_after"] = len(entries)
+    stats["remaining_eligible_cached"] = sum(1 for imdb_id in entries if imdb_id in qualified_ids)
+    return stats
 
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
@@ -225,76 +373,63 @@ def build_candidates(
     previous_dir: Path | None = None,
     refresh_basics: bool = False,
 ) -> dict[str, Any]:
-    if max_pages < 1 or max_pages > 500:
-        raise ValueError("max_pages must be between 1 and 500")
+    # Legacy Discover options remain accepted for mounted-config/CLI compatibility,
+    # but are intentionally not used to filter the IMDb-first candidate universe.
+    if max_pages < 1 or max_pages > 500 or min_tmdb_votes < 0:
+        raise ValueError("legacy TMDB discovery options are out of range")
     date.fromisoformat(snapshot_date)
     output_dir.mkdir(parents=True, exist_ok=True)
     source_cache = output_dir.parent / ".source-cache"
     basics_path = basics_path or _download_basics(source_cache / "title.basics.tsv.gz", refresh=refresh_basics)
 
-    charts: dict[str, list[dict[str, Any]]] = {}
-    quality: dict[str, Any] = {}
-    all_candidates: dict[str, tuple[int, dict[str, Any]]] = {}
-    missing_external: dict[str, list[int]] = {}
-    conflicts: set[str] = set()
+    ratings = _load_eligible_ratings(ratings_index, min_rating, min_imdb_votes)
+    basics = _load_basics(basics_path, set(ratings))
+    eligible_ids = {
+        imdb_id for imdb_id, basic in basics.items()
+        if basic.get("titleType") == "movie"
+        and "Documentary" not in (basic.get("genres") or "").split(",")
+    }
+    missing_basics = len(set(ratings) - set(basics))
+    not_movie = sum(1 for row in basics.values() if row.get("titleType") != "movie")
+    imdb_documentary = sum(
+        1 for row in basics.values()
+        if row.get("titleType") == "movie" and "Documentary" in (row.get("genres") or "").split(",")
+    )
 
-    for slug, genre_id in TMDB_GENRES.items():
-        candidates = _discover_candidates(token, genre_id, max_pages, min_tmdb_votes)
-        resolved, no_external = _resolve_imdb_ids(token, candidates)
-        missing_external[slug] = no_external
-        for imdb_id, pair in resolved.items():
-            if pair[0] < 0:
-                conflicts.add(imdb_id)
-            elif imdb_id in all_candidates and all_candidates[imdb_id][0] != pair[0]:
-                conflicts.add(imdb_id)
-            else:
-                all_candidates[imdb_id] = pair
-        quality[slug] = {
-            "tmdb_discover_candidates": len(candidates),
-            "resolved_imdb_ids": sum(1 for value in resolved.values() if value[0] > 0),
-            "missing_external_ids": len(no_external),
-        }
-
+    mapping_cache_path = source_cache / MAPPING_CACHE_NAME
+    resolved, mapping_stats = _resolve_all(token, eligible_ids, mapping_cache_path)
     tmdb_to_imdb: dict[int, list[str]] = {}
-    for imdb_id, (tmdb_id, _) in all_candidates.items():
+    for imdb_id, (tmdb_id, _) in resolved.items():
         tmdb_to_imdb.setdefault(tmdb_id, []).append(imdb_id)
     conflicting_tmdb_ids = {
-        tmdb_id for tmdb_id, imdb_ids in tmdb_to_imdb.items() if len(imdb_ids) > 1
+        tmdb_id for tmdb_id, ids in tmdb_to_imdb.items() if len(ids) > 1
     }
-    conflicts.update(
+    conflicts = {
         imdb_id for tmdb_id in conflicting_tmdb_ids for imdb_id in tmdb_to_imdb[tmdb_id]
-    )
-    all_candidates = {key: value for key, value in all_candidates.items() if key not in conflicts}
-    wanted = set(all_candidates)
-    basics = _load_basics(basics_path, wanted)
-    ratings = _load_ratings(ratings_index, wanted)
+    }
 
+    charts: dict[str, list[dict[str, Any]]] = {}
+    quality: dict[str, Any] = {}
     for slug, genre_id in TMDB_GENRES.items():
         rows: list[dict[str, Any]] = []
-        rejected = {"missing_basics": 0, "not_movie": 0, "missing_rating": 0, "below_threshold": 0, "documentary": 0}
-        for imdb_id, (tmdb_id, tmdb) in all_candidates.items():
-            if genre_id not in (tmdb.get("genre_ids") or []):
+        # Keep global eligibility/mapping exclusions out of per-chart counts:
+        # repeating them under both charts makes the report look double-counted.
+        rejected = {
+            "tmdb_documentary": 0,
+            "not_in_tmdb_genre": 0,
+        }
+        for imdb_id, (tmdb_id, tmdb) in resolved.items():
+            if imdb_id in conflicts:
                 continue
-            basic = basics.get(imdb_id)
-            if not basic:
-                rejected["missing_basics"] += 1
+            genre_ids = tmdb.get("genre_ids") or []
+            if 99 in genre_ids:
+                rejected["tmdb_documentary"] += 1
                 continue
-            if basic.get("titleType") != "movie":
-                rejected["not_movie"] += 1
+            if genre_id not in genre_ids:
+                rejected["not_in_tmdb_genre"] += 1
                 continue
-            rating_data = ratings.get(imdb_id)
-            if not rating_data:
-                rejected["missing_rating"] += 1
-                continue
-            rating, votes = rating_data
-            if rating < min_rating or votes < min_imdb_votes:
-                rejected["below_threshold"] += 1
-                continue
-            imdb_genres = basic.get("genres") or ""
-            tmdb_genres = tmdb.get("genre_ids") or []
-            if "Documentary" in imdb_genres.split(",") or 99 in tmdb_genres:
-                rejected["documentary"] += 1
-                continue
+            basic = basics[imdb_id]
+            rating, votes = ratings[imdb_id]
             year = basic.get("startYear") or ""
             rows.append({
                 "imdb_id": imdb_id,
@@ -302,14 +437,14 @@ def build_candidates(
                 "year": year if year.isdigit() else "",
                 "imdb_rating": f"{rating:.1f}",
                 "imdb_votes": votes,
-                "imdb_genres": imdb_genres,
+                "imdb_genres": basic.get("genres") or "",
                 "titleType": "movie",
                 "isAdult": basic.get("isAdult") or "0",
                 "tmdb_id": tmdb_id,
                 "tmdb_title": tmdb.get("title") or "",
                 "tmdb_original_title": tmdb.get("original_title") or "",
                 "tmdb_release_date": tmdb.get("release_date") or "",
-                "tmdb_genre_ids": json.dumps(sorted(set(tmdb_genres)), separators=(",", ":")),
+                "tmdb_genre_ids": json.dumps(sorted(set(genre_ids)), separators=(",", ":")),
             })
         rows.sort(key=lambda row: (-float(row["imdb_rating"]), -int(row["imdb_votes"]), row["title"].casefold()))
         charts[slug] = rows
@@ -324,25 +459,24 @@ def build_candidates(
             warnings.append("candidate_count_above_2000")
         if prior_count and abs(len(rows) - prior_count) / prior_count > 0.5:
             warnings.append("candidate_count_changed_by_more_than_50_percent")
-        resolved_count = quality[slug]["resolved_imdb_ids"]
-        if quality[slug]["tmdb_discover_candidates"] and resolved_count / quality[slug]["tmdb_discover_candidates"] < 0.4:
-            warnings.append("imdb_mapping_coverage_below_40_percent")
         tmdb_ids = [row["tmdb_id"] for row in rows]
-        duplicate_tmdb_ids = len(tmdb_ids) - len(set(tmdb_ids))
-        quality[slug].update({
+        quality[slug] = {
+            "imdb_rating_qualified": len(ratings),
+            "imdb_basics_movie_non_documentary": len(eligible_ids),
+            "tmdb_mapping_cache_hits": mapping_stats["cache_hits"],
+            "tmdb_find_requests": mapping_stats["resolved_via_find"],
             "eligible_candidates": len(rows),
             "rejected": rejected,
             "duplicate_imdb_ids": len(rows) - len(current_ids),
-            "duplicate_tmdb_ids": duplicate_tmdb_ids,
+            "duplicate_tmdb_ids": len(tmdb_ids) - len(set(tmdb_ids)),
             "added_since_previous": len(current_ids - previous_ids) if previous_dir else None,
             "removed_since_previous": len(previous_ids - current_ids) if previous_dir else None,
             "warnings": warnings,
-        })
+        }
 
     if not charts["horror"] or not charts["thriller"]:
         raise ValueError(f"At least one generated chart is empty; refusing to publish: {quality}")
 
-    # Publish all review outputs from a staging directory; no database is touched.
     with tempfile.TemporaryDirectory(prefix=".theme-candidates-", dir=output_dir) as temp:
         staging = Path(temp)
         _write_csv(staging / "horror.csv", charts["horror"])
@@ -351,11 +485,12 @@ def build_candidates(
             "snapshot_date": snapshot_date,
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "source": {
-                "tmdb_discover": "https://developer.themoviedb.org/reference/discover-movie",
                 "imdb_basics": BASICS_URL,
                 "imdb_basics_cache_bytes": basics_path.stat().st_size,
                 "imdb_basics_cache_sha256": _sha256_file(basics_path),
                 "imdb_ratings_index": str(ratings_index),
+                "tmdb_mapping_cache": str(mapping_cache_path),
+                "tmdb_mapping_cache_ttl_days": MAPPING_CACHE_TTL_DAYS,
                 "imdb_terms": "personal, non-commercial use only; keep all outputs private",
             },
             "rules": {
@@ -363,11 +498,22 @@ def build_candidates(
                 "imdb_title_type": "movie",
                 "minimum_imdb_rating": min_rating,
                 "minimum_imdb_votes": min_imdb_votes,
-                "minimum_tmdb_votes_for_discovery": min_tmdb_votes,
-                "exclude_documentary": True,
-                "match": "exact IMDb ID from TMDB external_ids; no title fuzzy matching",
+                "exclude_documentary": "IMDb genres contains Documentary OR TMDB genre ID 99",
+                "adult_titles": "retained and marked using IMDb isAdult",
+                "match": "IMDb ID exact match through TMDB /find; exactly one movie result required",
+                "ranking": ["IMDb rating descending", "IMDb votes descending", "IMDb title ascending"],
+            },
+            "eligibility_audit": {
+                "imdb_rating_qualified": len(ratings),
+                "missing_basics": missing_basics,
+                "not_movie": not_movie,
+                "imdb_documentary": imdb_documentary,
+                "imdb_movie_non_documentary": len(eligible_ids),
+                "missing_or_ambiguous_tmdb_match": mapping_stats["unmatched_or_ambiguous"],
+                "conflicting_tmdb_mapping": len(conflicts),
             },
             "quality": quality,
+            "mapping_cache": mapping_stats,
             "cross_chart_overlap": len({r["imdb_id"] for r in charts["horror"]} & {r["imdb_id"] for r in charts["thriller"]}),
             "conflicting_tmdb_mappings_excluded": len(conflicts),
             "conflicting_tmdb_ids_excluded": len(conflicting_tmdb_ids),
@@ -381,14 +527,18 @@ def build_candidates(
         lines = [
             f"# Theme chart candidate diff — {snapshot_date}", "",
             "These files are unapproved candidates. Review both charts and the JSON quality report before import.", "",
+            f"- IMDb rating-qualified titles: {len(ratings)}",
+            f"- IMDb movie/non-documentary titles: {len(eligible_ids)}",
+            f"- TMDB mapping cache hits / Find requests: {mapping_stats['cache_hits']} / {mapping_stats['resolved_via_find']}",
+            f"- Ambiguous or unmatched IMDb IDs: {mapping_stats['unmatched_or_ambiguous']}",
+            f"- Conflicting mappings excluded: {len(conflicts)}",
+            "",
         ]
         for slug in ("horror", "thriller"):
             item = quality[slug]
             lines.extend([
                 f"## {slug.title()}",
-                f"- TMDB candidates: {item['tmdb_discover_candidates']}",
                 f"- Eligible: {item['eligible_candidates']}",
-                f"- Missing IMDb external ID: {item['missing_external_ids']}",
                 f"- Rejected: {json.dumps(item['rejected'], ensure_ascii=False)}",
             ])
             if previous_dir:
@@ -396,7 +546,6 @@ def build_candidates(
             lines.append("")
         lines.extend([
             f"- Cross-chart overlap: {report['cross_chart_overlap']}",
-            f"- Conflicting IMDb→TMDB mappings excluded: {report['conflicting_tmdb_mappings_excluded']}",
             f"- Conflicting TMDB IDs excluded: {report['conflicting_tmdb_ids_excluded']}",
             f"- Quality warnings: {json.dumps({k: v['warnings'] for k, v in quality.items()}, ensure_ascii=False)}",
             "- Approval: required; generation never imports or overwrites a live snapshot.",
@@ -435,8 +584,8 @@ def main() -> int:
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--ratings-index", type=Path, default=RATINGS_INDEX_DEFAULT)
     parser.add_argument("--basics", type=Path, help="Existing official title.basics.tsv.gz; downloaded if omitted")
-    parser.add_argument("--max-pages", type=int, default=20, help="TMDB Discover pages per genre (1-500)")
-    parser.add_argument("--min-tmdb-votes", type=int, default=1000)
+    parser.add_argument("--max-pages", type=int, default=20, help="Deprecated; retained for compatibility")
+    parser.add_argument("--min-tmdb-votes", type=int, default=1000, help="Deprecated; retained for compatibility")
     parser.add_argument("--min-rating", type=float, default=7.0)
     parser.add_argument("--min-imdb-votes", type=int, default=25000)
     parser.add_argument("--previous-dir", type=Path)

@@ -1,89 +1,181 @@
 import csv
+import gzip
 import json
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from scripts import build_theme_chart_candidates as builder
 
 
-def test_candidate_builder_writes_unapproved_review_pair_without_database_writes(tmp_path, monkeypatch):
-    horror = {
-        101: {"id": 101, "genre_ids": [27], "title": "Horror A", "original_title": "Horror A", "release_date": "2001-01-01"},
-        102: {"id": 102, "genre_ids": [27], "title": "Documentary", "original_title": "Documentary", "release_date": "2002-01-01"},
+def _ratings_db(path, rows):
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "CREATE TABLE ratings (imdb_id TEXT PRIMARY KEY, rating REAL NOT NULL, vote_count INTEGER NOT NULL) WITHOUT ROWID"
+    )
+    connection.executemany("INSERT INTO ratings VALUES (?, ?, ?)", rows)
+    connection.commit()
+    connection.close()
+
+
+def _basics_file(path, rows):
+    header = "tconst\ttitleType\tprimaryTitle\tstartYear\tisAdult\tgenres\n"
+    body = "".join("\t".join(row) + "\n" for row in rows)
+    with gzip.open(path, "wt", encoding="utf-8", newline="") as handle:
+        handle.write(header + body)
+
+
+def test_imdb_first_builder_uses_all_qualified_ids_and_writes_review_only_pair(tmp_path, monkeypatch):
+    ratings_path = tmp_path / "ratings.sqlite3"
+    _ratings_db(ratings_path, [
+        ("tt0000001", 8.1, 50000),
+        ("tt0000002", 7.9, 30000),
+        ("tt0000003", 8.4, 70000),
+        ("tt0000004", 8.8, 90000),
+        ("tt0000005", 9.0, 100000),
+        ("tt0000006", 8.0, 40000),
+        ("tt0000007", 6.9, 90000),
+    ])
+    basics_path = tmp_path / "title.basics.tsv.gz"
+    _basics_file(basics_path, [
+        ("tt0000001", "movie", "Horror A", "2001", "0", "Horror"),
+        ("tt0000002", "movie", "Thriller B", "2002", "0", "Drama"),
+        ("tt0000003", "movie", "Both C", "2003", "1", "Thriller"),
+        ("tt0000004", "movie", "TMDB Doc", "2004", "0", "Mystery"),
+        ("tt0000005", "movie", "IMDb Doc", "2005", "0", "Documentary"),
+        ("tt0000006", "tvSeries", "Not Movie", "2006", "0", "Horror"),
+        ("tt0000007", "movie", "Below Rating", "2007", "0", "Horror"),
+    ])
+    matches = {
+        "tt0000001": (101, {"id": 101, "genre_ids": [27], "title": "Horror A"}),
+        "tt0000002": (102, {"id": 102, "genre_ids": [53], "title": "Thriller B"}),
+        "tt0000003": (103, {"id": 103, "genre_ids": [27, 53], "title": "Both C"}),
+        "tt0000004": (104, {"id": 104, "genre_ids": [27, 99], "title": "TMDB Doc"}),
     }
-    thriller = {
-        201: {"id": 201, "genre_ids": [53], "title": "Thriller B", "original_title": "Thriller B", "release_date": "2003-01-01"},
-    }
+    calls = []
 
-    def discover(token, genre_id, max_pages, min_tmdb_votes):
-        return horror if genre_id == 27 else thriller
+    def resolve(token, imdb_id):
+        calls.append(imdb_id)
+        return matches.get(imdb_id)
 
-    def resolve(token, candidates):
-        if 101 in candidates:
-            return {
-                "tt0000001": (101, horror[101]),
-                "tt0000002": (102, horror[102]),
-            }, []
-        return {"tt0000003": (201, thriller[201])}, []
+    monkeypatch.setattr(builder, "_resolve_imdb_id", resolve)
+    monkeypatch.setattr(builder.time, "sleep", lambda seconds: None)
 
-    basics = {
-        "tt0000001": {"titleType": "movie", "primaryTitle": "Horror A", "startYear": "2001", "isAdult": "0", "genres": "Horror"},
-        "tt0000002": {"titleType": "movie", "primaryTitle": "Documentary", "startYear": "2002", "isAdult": "0", "genres": "Documentary"},
-        "tt0000003": {"titleType": "movie", "primaryTitle": "Thriller B", "startYear": "2003", "isAdult": "0", "genres": "Thriller"},
-    }
-    ratings = {
-        "tt0000001": (8.1, 50000),
-        "tt0000002": (8.5, 90000),
-        "tt0000003": (7.9, 30000),
-    }
-
-    monkeypatch.setattr(builder, "_discover_candidates", discover)
-    monkeypatch.setattr(builder, "_resolve_imdb_ids", resolve)
-    monkeypatch.setattr(builder, "_load_basics", lambda path, ids: basics)
-    monkeypatch.setattr(builder, "_load_ratings", lambda path, ids: ratings)
-
-    output = tmp_path / "2026-12-01"
-    basics_file = tmp_path / "title.basics.tsv.gz"
-    basics_file.write_bytes(b"test-basics-source")
+    output = tmp_path / "candidates" / "2026-12-01"
     report = builder.build_candidates(
         output, "2026-12-01", token="test-token",
-        ratings_index=tmp_path / "private-ratings.sqlite3",
-        basics_path=basics_file,
-        max_pages=2,
+        ratings_index=ratings_path, basics_path=basics_path,
     )
 
+    assert set(calls) == {"tt0000001", "tt0000002", "tt0000003", "tt0000004"}
     assert report["approved"] is False
-    assert report["source"]["imdb_basics_cache_bytes"] == len(b"test-basics-source")
-    assert len(report["source"]["imdb_basics_cache_sha256"]) == 64
-    assert report["quality"]["horror"]["eligible_candidates"] == 1
-    assert report["quality"]["thriller"]["eligible_candidates"] == 1
+    assert report["rules"]["minimum_imdb_rating"] == 7.0
+    assert report["rules"]["minimum_imdb_votes"] == 25000
+    assert report["mapping_cache"]["resolved_via_find"] == 4
+    assert report["quality"]["horror"]["eligible_candidates"] == 2
+    assert report["quality"]["thriller"]["eligible_candidates"] == 2
+    assert report["cross_chart_overlap"] == 1
+    assert report["eligibility_audit"]["imdb_documentary"] == 1
+    assert report["quality"]["horror"]["rejected"]["tmdb_documentary"] == 1
     assert (output / "horror.csv").is_file()
     assert (output / "thriller.csv").is_file()
     assert (output / "DIFF.md").is_file()
     assert json.loads((output / "review-report.json").read_text())["approved"] is False
 
     with (output / "horror.csv").open(encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    assert [row["imdb_id"] for row in rows] == ["tt0000001"]
-    assert rows[0]["tmdb_id"] == "101"
+        horror = list(csv.DictReader(handle))
+    assert [row["imdb_id"] for row in horror] == ["tt0000003", "tt0000001"]
+    assert horror[0]["isAdult"] == "1"
+    assert {row["imdb_id"] for row in horror} == {"tt0000001", "tt0000003"}
 
 
-def test_candidate_builder_rejects_empty_chart_pair(tmp_path, monkeypatch):
-    monkeypatch.setattr(builder, "_discover_candidates", lambda *args: {})
-    monkeypatch.setattr(builder, "_resolve_imdb_ids", lambda token, candidates: ({}, []))
-    monkeypatch.setattr(builder, "_load_basics", lambda path, ids: {})
-    monkeypatch.setattr(builder, "_load_ratings", lambda path, ids: {})
+def test_exact_tmdb_find_requires_exactly_one_movie_result(monkeypatch):
+    payloads = iter([
+        {"movie_results": [{"id": 11, "genre_ids": [27], "overview": "must not be persisted"}]},
+        {"movie_results": []},
+        {"movie_results": [{"id": 11, "genre_ids": [27]}, {"id": 12, "genre_ids": [27]}]},
+    ])
+    monkeypatch.setattr(builder, "_tmdb_get", lambda *args: next(payloads))
+    match = builder._resolve_imdb_id("token", "tt0000001")
+    assert match[0] == 11
+    assert "overview" not in match[1]
+    assert builder._resolve_imdb_id("token", "tt0000002") is None
+    assert builder._resolve_imdb_id("token", "tt0000003") is None
 
-    import pytest
+
+def test_mapping_cache_reuses_fresh_entries_and_drops_no_longer_eligible_ids(tmp_path, monkeypatch):
+    cache = tmp_path / "mapping-cache.json"
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    calls = []
+    monkeypatch.setattr(
+        builder, "_resolve_imdb_id",
+        lambda token, imdb_id: calls.append(imdb_id) or (21, {"id": 21, "genre_ids": [53]}),
+    )
+    first, stats = builder._resolve_all("token", {"tt0000001", "tt0000002"}, cache, now=now)
+    assert len(first) == 2
+    assert stats["resolved_via_find"] == 2
+    assert len(calls) == 2
+
+    second, stats = builder._resolve_all("token", {"tt0000001"}, cache, now=now)
+    assert second["tt0000001"][0] == 21
+    assert stats["cache_hits"] == 1
+    assert stats["resolved_via_find"] == 0
+    assert len(calls) == 2
+    saved = json.loads(cache.read_text())
+    assert set(saved["entries"]) == {"tt0000001"}
+
+
+def test_duplicate_tmdb_mapping_excludes_all_conflicting_imdb_ids(tmp_path, monkeypatch):
+    ratings_path = tmp_path / "ratings.sqlite3"
+    _ratings_db(ratings_path, [
+        ("tt0000001", 8.1, 50000), ("tt0000002", 8.2, 50000),
+        ("tt0000003", 8.3, 50000), ("tt0000004", 8.4, 50000), ("tt0000005", 8.5, 50000),
+    ])
+    basics_path = tmp_path / "title.basics.tsv.gz"
+    _basics_file(basics_path, [
+        ("tt0000001", "movie", "A", "2001", "0", "Horror"),
+        ("tt0000002", "movie", "B", "2002", "0", "Horror"),
+        ("tt0000003", "movie", "C", "2003", "0", "Thriller"),
+        ("tt0000004", "movie", "D", "2004", "0", "Thriller"),
+        ("tt0000005", "movie", "E", "2005", "0", "Horror"),
+    ])
+    resolved = {
+        "tt0000001": (1, {"id": 1, "genre_ids": [27], "title": "A"}),
+        "tt0000002": (1, {"id": 1, "genre_ids": [27], "title": "B"}),
+        "tt0000003": (3, {"id": 3, "genre_ids": [53], "title": "C"}),
+        "tt0000004": (4, {"id": 4, "genre_ids": [53], "title": "D"}),
+        "tt0000005": (5, {"id": 5, "genre_ids": [27], "title": "E"}),
+    }
+    monkeypatch.setattr(builder, "_resolve_all", lambda *args, **kwargs: (resolved, {
+        "cache_hits": 0, "resolved_via_find": 5, "unmatched_or_ambiguous": 0
+    }))
+    output = tmp_path / "out"
+    report = builder.build_candidates(
+        output, "2026-12-01", token="token",
+        ratings_index=ratings_path, basics_path=basics_path,
+    )
+    assert report["conflicting_tmdb_mappings_excluded"] == 2
+    with (output / "horror.csv").open(encoding="utf-8", newline="") as handle:
+        assert [row["imdb_id"] for row in csv.DictReader(handle)] == ["tt0000005"]
+
+
+def test_candidate_builder_refuses_empty_chart_pair(tmp_path, monkeypatch):
+    ratings_path = tmp_path / "ratings.sqlite3"
+    _ratings_db(ratings_path, [])
+    basics_path = tmp_path / "title.basics.tsv.gz"
+    _basics_file(basics_path, [])
+    monkeypatch.setattr(builder, "_resolve_all", lambda *args, **kwargs: ({}, {
+        "cache_hits": 0, "resolved_via_find": 0, "unmatched_or_ambiguous": 0
+    }))
     with pytest.raises(ValueError, match="empty"):
         builder.build_candidates(
-            tmp_path / "2026-12-01", "2026-12-01", token="test-token",
-            ratings_index=tmp_path / "private-ratings.sqlite3",
-            basics_path=tmp_path / "title.basics.tsv.gz",
+            tmp_path / "out", "2026-12-01", token="token",
+            ratings_index=ratings_path, basics_path=basics_path,
         )
 
 
-
 def test_monthly_refresh_replaces_basics_only_after_full_validation(tmp_path, monkeypatch):
-    import gzip
     import io
     import random
 
@@ -114,29 +206,173 @@ def test_monthly_refresh_failure_preserves_previous_basics_cache(tmp_path, monke
         raise OSError("simulated IMDb dataset outage")
 
     monkeypatch.setattr(builder.urllib.request, "urlopen", fail_download)
-    import pytest
     with pytest.raises(OSError, match="dataset outage"):
         builder._download_basics(cache, refresh=True)
 
     assert cache.read_bytes() == original
     assert not cache.with_suffix(cache.suffix + ".part").exists()
 
-
-def test_refresh_basics_flag_is_forwarded_to_downloader(tmp_path, monkeypatch):
-    cache = tmp_path / "cache" / "title.basics.tsv.gz"
+def test_mapping_cache_checkpoints_completed_lookups_before_later_failure(tmp_path, monkeypatch):
+    cache = tmp_path / "mapping-cache.json"
+    imdb_ids = {f"tt{i:07d}" for i in range(1, 102)}
     calls = []
-    monkeypatch.setattr(builder, "_download_basics", lambda path, refresh=False: (
-        calls.append((path, refresh)) or tmp_path / "supplied-basics.tsv.gz"
-    ))
-    monkeypatch.setattr(builder, "_discover_candidates", lambda *args: {})
-    monkeypatch.setattr(builder, "_resolve_imdb_ids", lambda token, candidates: ({}, []))
-    monkeypatch.setattr(builder, "_load_basics", lambda path, ids: {})
-    monkeypatch.setattr(builder, "_load_ratings", lambda path, ids: {})
-    import pytest
-    with pytest.raises(ValueError, match="empty"):
-        builder.build_candidates(
-            tmp_path / "2026-12-01", "2026-12-01", token="test-token",
-            ratings_index=tmp_path / "private-ratings.sqlite3",
-            refresh_basics=True,
+
+    def resolve(token, imdb_id):
+        calls.append(imdb_id)
+        if len(calls) == 101:
+            raise RuntimeError("simulated TMDB outage after first checkpoint")
+        numeric_id = int(imdb_id[2:])
+        return numeric_id, {"id": numeric_id, "genre_ids": [27]}
+
+    monkeypatch.setattr(builder, "_resolve_imdb_id", resolve)
+    monkeypatch.setattr(builder.time, "sleep", lambda seconds: None)
+
+    with pytest.raises(RuntimeError, match="simulated TMDB outage"):
+        builder._resolve_all("token", imdb_ids, cache)
+
+    saved = json.loads(cache.read_text(encoding="utf-8"))
+    assert len(saved["entries"]) == 100
+    assert f"tt{1:07d}" in saved["entries"]
+    assert f"tt{100:07d}" in saved["entries"]
+    assert f"tt{101:07d}" not in saved["entries"]
+
+
+
+def test_daily_mapping_cache_refresh_only_updates_oldest_bounded_batch_and_prunes_ineligible(tmp_path, monkeypatch):
+    ratings_path = tmp_path / "ratings.sqlite3"
+    _ratings_db(ratings_path, [
+        ("tt0000001", 8.0, 30000),
+        ("tt0000002", 8.1, 30000),
+        ("tt0000003", 8.2, 30000),
+    ])
+    cache = tmp_path / "mapping-cache.json"
+    base = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    cache.write_text(json.dumps({
+        "version": builder.MAPPING_CACHE_VERSION,
+        "entries": {
+            f"tt000000{i}": {
+                "tmdb_id": i, "cached_at": (base + timedelta(days=i)).isoformat(),
+                "movie": {"id": i, "genre_ids": [27]},
+            }
+            for i in (1, 2, 3, 4)
+        },
+    }), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(
+        builder, "_resolve_imdb_id",
+        lambda token, imdb_id: calls.append(imdb_id) or (
+            int(imdb_id[-1]), {"id": int(imdb_id[-1]), "genre_ids": [53]}
+        ),
+    )
+    monkeypatch.setattr(builder.time, "sleep", lambda seconds: None)
+
+    stats = builder.refresh_mapping_cache_batch(
+        "token", ratings_path, cache, batch_size=2,
+        now=datetime(2026, 12, 10, tzinfo=timezone.utc),
+    )
+
+    assert calls == ["tt0000001", "tt0000002"]
+    assert stats["selected"] == 2
+    assert stats["refreshed"] == 2
+    assert stats["removed_no_longer_eligible"] == 1
+    saved = json.loads(cache.read_text(encoding="utf-8"))["entries"]
+    assert set(saved) == {"tt0000001", "tt0000002", "tt0000003"}
+    assert saved["tt0000001"]["movie"]["genre_ids"] == [53]
+    assert saved["tt0000003"]["cached_at"] == (base + timedelta(days=3)).isoformat()
+
+
+def test_daily_mapping_cache_refresh_persists_completed_lookup_on_later_failure(tmp_path, monkeypatch):
+    ratings_path = tmp_path / "ratings.sqlite3"
+    _ratings_db(ratings_path, [
+        (f"tt{i:07d}", 8.0, 30000) for i in range(1, 4)
+    ])
+    cache = tmp_path / "mapping-cache.json"
+    cache.write_text(json.dumps({
+        "version": builder.MAPPING_CACHE_VERSION,
+        "entries": {
+            f"tt{i:07d}": {
+                "tmdb_id": i, "cached_at": "2026-10-01T00:00:00+00:00",
+                "movie": {"id": i, "genre_ids": [27]},
+            }
+            for i in range(1, 4)
+        },
+    }), encoding="utf-8")
+    calls = []
+
+    def resolve(token, imdb_id):
+        calls.append(imdb_id)
+        if len(calls) == 2:
+            raise RuntimeError("simulated outage")
+        return 99, {"id": 99, "genre_ids": [53]}
+
+    monkeypatch.setattr(builder, "_resolve_imdb_id", resolve)
+    monkeypatch.setattr(builder.time, "sleep", lambda seconds: None)
+    with pytest.raises(RuntimeError, match="simulated outage"):
+        builder.refresh_mapping_cache_batch(
+            "token", ratings_path, cache, batch_size=3,
+            now=datetime(2026, 12, 10, tzinfo=timezone.utc),
         )
-    assert calls and calls[0][1] is True
+    saved = json.loads(cache.read_text(encoding="utf-8"))["entries"]
+    assert saved["tt0000001"]["tmdb_id"] == 99
+    assert saved["tt0000002"]["tmdb_id"] == 2
+
+def test_mapping_cache_re_resolves_entries_older_than_ttl(tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    cache = tmp_path / "mapping-cache.json"
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    old_timestamp = (now - timedelta(days=builder.MAPPING_CACHE_TTL_DAYS, seconds=1)).isoformat()
+    cache.write_text(json.dumps({
+        "version": builder.MAPPING_CACHE_VERSION,
+        "entries": {
+            "tt0000001": {
+                "tmdb_id": 21,
+                "cached_at": old_timestamp,
+                "movie": {"id": 21, "genre_ids": [27], "title": "Old title"},
+            }
+        },
+    }), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(
+        builder, "_resolve_imdb_id",
+        lambda token, imdb_id: calls.append(imdb_id) or (22, {
+            "id": 22, "genre_ids": [53], "title": "Refreshed title"
+        }),
+    )
+    resolved, stats = builder._resolve_all("token", {"tt0000001"}, cache, now=now)
+
+    assert calls == ["tt0000001"]
+    assert stats["cache_hits"] == 0
+    assert stats["resolved_via_find"] == 1
+    assert resolved["tt0000001"][0] == 22
+    saved = json.loads(cache.read_text(encoding="utf-8"))
+    assert saved["entries"]["tt0000001"]["movie"]["title"] == "Refreshed title"
+    assert saved["entries"]["tt0000001"]["cached_at"] == now.isoformat()
+
+
+def test_mapping_cache_entry_at_ttl_boundary_is_still_fresh(tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    cache = tmp_path / "mapping-cache.json"
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    cache.write_text(json.dumps({
+        "version": builder.MAPPING_CACHE_VERSION,
+        "entries": {
+            "tt0000001": {
+                "tmdb_id": 21,
+                "cached_at": (now - timedelta(days=builder.MAPPING_CACHE_TTL_DAYS)).isoformat(),
+                "movie": {"id": 21, "genre_ids": [27], "title": "Boundary title"},
+            }
+        },
+    }), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(
+        builder, "_resolve_imdb_id",
+        lambda token, imdb_id: calls.append(imdb_id) or None,
+    )
+    resolved, stats = builder._resolve_all("token", {"tt0000001"}, cache, now=now)
+
+    assert calls == []
+    assert stats["cache_hits"] == 1
+    assert stats["resolved_via_find"] == 0
+    assert resolved["tt0000001"][0] == 21

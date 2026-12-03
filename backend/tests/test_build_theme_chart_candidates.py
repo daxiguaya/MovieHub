@@ -235,3 +235,65 @@ def test_mapping_cache_checkpoints_completed_lookups_before_later_failure(tmp_pa
     assert f"tt{1:07d}" in saved["entries"]
     assert f"tt{100:07d}" in saved["entries"]
     assert f"tt{101:07d}" not in saved["entries"]
+
+
+def test_mapping_cache_re_resolves_entries_older_than_ttl(tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    cache = tmp_path / "mapping-cache.json"
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    old_timestamp = (now - timedelta(days=builder.MAPPING_CACHE_TTL_DAYS, seconds=1)).isoformat()
+    cache.write_text(json.dumps({
+        "version": builder.MAPPING_CACHE_VERSION,
+        "entries": {
+            "tt0000001": {
+                "tmdb_id": 21,
+                "cached_at": old_timestamp,
+                "movie": {"id": 21, "genre_ids": [27], "title": "Old title"},
+            }
+        },
+    }), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(
+        builder, "_resolve_imdb_id",
+        lambda token, imdb_id: calls.append(imdb_id) or (22, {
+            "id": 22, "genre_ids": [53], "title": "Refreshed title"
+        }),
+    )
+    resolved, stats = builder._resolve_all("token", {"tt0000001"}, cache, now=now)
+
+    assert calls == ["tt0000001"]
+    assert stats["cache_hits"] == 0
+    assert stats["resolved_via_find"] == 1
+    assert resolved["tt0000001"][0] == 22
+    saved = json.loads(cache.read_text(encoding="utf-8"))
+    assert saved["entries"]["tt0000001"]["movie"]["title"] == "Refreshed title"
+    assert saved["entries"]["tt0000001"]["cached_at"] == now.isoformat()
+
+
+def test_mapping_cache_entry_at_ttl_boundary_is_still_fresh(tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    cache = tmp_path / "mapping-cache.json"
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    cache.write_text(json.dumps({
+        "version": builder.MAPPING_CACHE_VERSION,
+        "entries": {
+            "tt0000001": {
+                "tmdb_id": 21,
+                "cached_at": (now - timedelta(days=builder.MAPPING_CACHE_TTL_DAYS)).isoformat(),
+                "movie": {"id": 21, "genre_ids": [27], "title": "Boundary title"},
+            }
+        },
+    }), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(
+        builder, "_resolve_imdb_id",
+        lambda token, imdb_id: calls.append(imdb_id) or None,
+    )
+    resolved, stats = builder._resolve_all("token", {"tt0000001"}, cache, now=now)
+
+    assert calls == []
+    assert stats["cache_hits"] == 1
+    assert stats["resolved_via_find"] == 0
+    assert resolved["tt0000001"][0] == 21

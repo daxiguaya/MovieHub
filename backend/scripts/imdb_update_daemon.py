@@ -24,6 +24,7 @@ from app.database import get_db_path
 from scripts.import_imdb_ratings import IMDB_RATINGS_URL, import_imdb_ratings
 from scripts.import_imdb_rating_index import import_imdb_rating_index
 from scripts.build_theme_chart_candidates import build_candidates, refresh_mapping_cache_batch, MAPPING_CACHE_NAME
+from scripts.publish_theme_charts import publish_candidates
 from app.config import settings
 
 CONFIG_PATH = Path(os.environ.get("IMDB_UPDATE_CONFIG", "/config/imdb-update.json"))
@@ -43,6 +44,7 @@ def load_config() -> dict:
         "backup_keep": 7,
         "retry_minutes": 15,
         "theme_charts_enabled": False,
+        "theme_charts_auto_publish": True,
         "theme_charts_run_day": 1,
         "theme_charts_run_at": "02:00",
         "theme_charts_max_pages": 20,
@@ -57,8 +59,8 @@ def load_config() -> dict:
     if not isinstance(raw, dict):
         raise ValueError("IMDb update config must be a JSON object")
     config = {**defaults, **raw}
-    if not isinstance(config["enabled"], bool) or not isinstance(config["auto_apply"], bool) or not isinstance(config["theme_charts_enabled"], bool) or not isinstance(config["theme_charts_refresh_basics"], bool):
-        raise ValueError("enabled, auto_apply, theme_charts_enabled and theme_charts_refresh_basics must be JSON booleans")
+    if not isinstance(config["enabled"], bool) or not isinstance(config["auto_apply"], bool) or not isinstance(config["theme_charts_enabled"], bool) or not isinstance(config["theme_charts_auto_publish"], bool) or not isinstance(config["theme_charts_refresh_basics"], bool):
+        raise ValueError("enabled, auto_apply, theme_charts_enabled, theme_charts_auto_publish and theme_charts_refresh_basics must be JSON booleans")
     for key in ("run_at", "theme_charts_run_at", "theme_charts_mapping_refresh_at"):
         hour, minute = (int(part) for part in config[key].split(":"))
         if not (0 <= hour <= 23 and 0 <= minute <= 59):
@@ -360,6 +362,19 @@ def run_theme_chart_candidates(config: dict, state: dict, today: date) -> dict:
         previous_dir=previous_dir if previous_dir and previous_dir.is_dir() else None,
         refresh_basics=bool(config["theme_charts_refresh_basics"]),
     )
+    if config.get("theme_charts_auto_publish", False):
+        publish_result = publish_candidates(output_dir, today.isoformat())
+        result["automatic_publish"] = publish_result
+        if publish_result.get("status") == "blocked":
+            LOG.error(
+                "Automatic theme chart publication blocked; previous live snapshots remain active: %s",
+                publish_result.get("reason"),
+            )
+        else:
+            LOG.info("Automatic theme chart publication result: %s", json.dumps(publish_result, ensure_ascii=False))
+    else:
+        result["automatic_publish"] = {"status": "disabled", "published": False}
+
     state["last_theme_candidate_month"] = today.strftime("%Y-%m")
     state["last_theme_candidate_date"] = today.isoformat()
     state["last_theme_candidate_result"] = result
@@ -438,7 +453,7 @@ def main() -> None:
                         try:
                             LOG.info("Starting monthly horror/thriller candidate generation for %s", month_key)
                             result = run_theme_chart_candidates(config, state, now.date())
-                            LOG.info("Monthly theme chart candidates ready for manual review: %s", json.dumps(result, ensure_ascii=False))
+                            LOG.info("Monthly theme chart generation finished: %s", json.dumps(result, ensure_ascii=False))
                             state = read_state()
                         except Exception:
                             LOG.exception("Monthly theme chart candidate generation failed; will retry")

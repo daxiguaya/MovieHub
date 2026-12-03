@@ -131,6 +131,22 @@ def validate_candidate_snapshot(snapshot_dir: Path, snapshot_date: str) -> tuple
     missing_basics = int(eligibility.get("missing_basics", 0))
     unmatched = int(eligibility.get("missing_or_ambiguous_tmdb_match", 0))
     conflicts = int(eligibility.get("conflicting_tmdb_mapping", 0))
+    audit_expected = {
+        "missing_basics": missing_basics,
+        "not_movie": int(eligibility.get("not_movie", 0)),
+        "imdb_documentary": int(eligibility.get("imdb_documentary", 0)),
+        "tmdb_unmatched_or_ambiguous": unmatched,
+        "conflicting_tmdb_mapping": conflicts,
+    }
+    for reason, expected_count in audit_expected.items():
+        if reason_counts.get(reason, 0) != expected_count:
+            raise QualityGateError(f"Audit reason count does not match eligibility report: {reason}")
+    audit_movie_eligible = ratings_qualified - sum(
+        reason_counts.get(reason, 0)
+        for reason in ("missing_basics", "not_movie", "imdb_documentary")
+    )
+    if audit_movie_eligible != movie_eligible:
+        raise QualityGateError("IMDb movie eligibility count does not match the per-title audit")
     if ratings_qualified < 1 or movie_eligible < 1:
         raise QualityGateError("IMDb qualified universe is empty")
     if missing_basics / ratings_qualified > MAX_MISSING_BASICS_RATIO:
@@ -140,10 +156,18 @@ def validate_candidate_snapshot(snapshot_dir: Path, snapshot_date: str) -> tuple
     if conflicts / movie_eligible > MAX_CONFLICTING_MAPPING_RATIO:
         raise QualityGateError("Conflicting TMDB mapping ratio exceeds 1%")
 
+    audit_by_id = {str(record["imdb_id"]): record for record in audit_records}
     charts: dict[str, list[dict[str, str]]] = {}
     quality = report.get("quality") or {}
     for slug in CHARTS:
         rows = _read_csv(snapshot_dir / f"{slug}.csv", slug)
+        csv_ids = {row["imdb_id"] for row in rows}
+        audited_ids = {
+            imdb_id for imdb_id, record in audit_by_id.items()
+            if slug in (record.get("included_in") or [])
+        }
+        if csv_ids != audited_ids:
+            raise QualityGateError(f"{slug} CSV membership does not match the per-title audit")
         chart_quality = quality.get(slug) or {}
         if len(rows) < MIN_CHART_CANDIDATES or len(rows) > MAX_CHART_CANDIDATES:
             raise QualityGateError(
@@ -159,6 +183,12 @@ def validate_candidate_snapshot(snapshot_dir: Path, snapshot_date: str) -> tuple
         warnings = chart_quality.get("warnings") or []
         if "candidate_count_changed_by_more_than_50_percent" in warnings:
             raise QualityGateError(f"{slug} candidate count changed by more than 50%")
+        sort_keys = [
+            (-float(row["imdb_rating"]), -int(row["imdb_votes"]), row["title"].casefold())
+            for row in rows
+        ]
+        if sort_keys != sorted(sort_keys):
+            raise QualityGateError(f"{slug} CSV is not sorted by the required IMDb ranking")
         charts[slug] = rows
 
     horror_ids = {row["imdb_id"] for row in charts["horror"]}

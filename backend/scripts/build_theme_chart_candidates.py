@@ -354,7 +354,7 @@ def _read_previous(path: Path | None, filename: str) -> set[str]:
         return set()
     source = path / filename
     if not source.is_file():
-        return set()
+        raise FileNotFoundError(f"Previous published chart baseline is missing: {source}")
     with source.open("r", encoding="utf-8-sig", newline="") as handle:
         return {row["imdb_id"] for row in csv.DictReader(handle) if row.get("imdb_id")}
 

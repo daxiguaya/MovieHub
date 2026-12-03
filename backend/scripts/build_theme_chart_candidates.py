@@ -279,6 +279,58 @@ def _resolve_all(
     return resolved, stats
 
 
+
+def refresh_mapping_cache_batch(token: str, ratings_index: Path, cache_path: Path, *, min_rating: float = 7.0, min_votes: int = 25000, batch_size: int = 100, now: datetime | None = None) -> dict[str, int]:
+    """Refresh the oldest cached mappings in a bounded daily batch."""
+    if batch_size < 1:
+        raise ValueError("mapping cache refresh batch_size must be positive")
+    current = now or datetime.now(timezone.utc)
+    qualified_ids = set(_load_eligible_ratings(ratings_index, min_rating, min_votes))
+    entries = _load_mapping_cache(cache_path)["entries"]
+    removed = 0
+    for imdb_id in set(entries) - qualified_ids:
+        entries.pop(imdb_id, None)
+        removed += 1
+    if removed:
+        _save_mapping_cache(cache_path, entries)
+
+    def oldest_first(imdb_id: str) -> tuple[datetime, str]:
+        try:
+            cached_at = datetime.fromisoformat(entries[imdb_id]["cached_at"])
+            if cached_at.tzinfo is None:
+                cached_at = cached_at.replace(tzinfo=timezone.utc)
+            return cached_at.astimezone(timezone.utc), imdb_id
+        except (KeyError, TypeError, ValueError):
+            return datetime.min.replace(tzinfo=timezone.utc), imdb_id
+
+    selected = sorted((imdb_id for imdb_id in entries if imdb_id in qualified_ids), key=oldest_first)[:batch_size]
+    stats = {"cache_entries_before": len(entries) + removed, "removed_no_longer_eligible": removed, "selected": len(selected), "refreshed": 0, "unmatched_or_ambiguous": 0, "cache_entries_after": len(entries)}
+    changed = False
+    try:
+        for index, imdb_id in enumerate(selected, start=1):
+            match = _resolve_imdb_id(token, imdb_id)
+            if match is None:
+                entries.pop(imdb_id, None)
+                stats["unmatched_or_ambiguous"] += 1
+            else:
+                tmdb_id, movie = match
+                entries[imdb_id] = {"tmdb_id": tmdb_id, "cached_at": current.isoformat(), "movie": movie}
+                stats["refreshed"] += 1
+            changed = True
+            if index % 25 == 0:
+                _save_mapping_cache(cache_path, entries)
+                changed = False
+            time.sleep(0.1)
+    except Exception:
+        if changed:
+            _save_mapping_cache(cache_path, entries)
+        raise
+    if changed:
+        _save_mapping_cache(cache_path, entries)
+    stats["cache_entries_after"] = len(entries)
+    stats["remaining_eligible_cached"] = sum(1 for imdb_id in entries if imdb_id in qualified_ids)
+    return stats
+
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:

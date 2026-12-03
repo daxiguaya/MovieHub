@@ -31,9 +31,11 @@ CONFIG_PATH = Path(os.environ.get("IMDB_UPDATE_CONFIG", "/config/imdb-update.jso
 STATE_PATH = Path(os.environ.get("IMDB_UPDATE_STATE", "/state/state.json"))
 IMPORT_DIR = Path(os.environ.get("IMDB_UPDATE_IMPORT_DIR", "/data/imdb-imports"))
 LOG = logging.getLogger("moviehub.imdb_update")
+_MISSING_CONFIG_WARNING_EMITTED = False
 
 
 def load_config() -> dict:
+    global _MISSING_CONFIG_WARNING_EMITTED
     defaults = {
         "enabled": False,
         "run_at": "00:00",
@@ -54,11 +56,14 @@ def load_config() -> dict:
         "theme_charts_mapping_refresh_batch_size": 100,
     }
     if not CONFIG_PATH.is_file():
-        LOG.warning(
-            "IMDb updater config is missing at %s; all scheduled jobs and automatic writes remain disabled",
-            CONFIG_PATH,
-        )
+        if not _MISSING_CONFIG_WARNING_EMITTED:
+            LOG.warning(
+                "IMDb updater config is missing at %s; all scheduled jobs and automatic writes remain disabled",
+                CONFIG_PATH,
+            )
+            _MISSING_CONFIG_WARNING_EMITTED = True
         return defaults
+    _MISSING_CONFIG_WARNING_EMITTED = False
     raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError("IMDb update config must be a JSON object")

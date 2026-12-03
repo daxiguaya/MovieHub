@@ -661,7 +661,7 @@ function ChartPage() {
         eyebrow="CHART COLLECTION"
         title={chartName || "榜单详情"}
         description="查看榜单收录作品与评分。"
-        action={snapshots.length > 1 ? (
+        action={snapshots.length > 1 && slug !== "top250" && !slug.startsWith("annual-") ? (
           <label className="select-wrap">历史日期
             <select value={snapshotDate} onChange={(e) => void changeSnapshot(e.target.value)}>
               {snapshots.map((item) => <option key={item.snapshot_date} value={item.snapshot_date}>{item.snapshot_date} · {item.item_count} 部</option>)}

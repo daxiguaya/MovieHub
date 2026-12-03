@@ -485,6 +485,8 @@ def test_monthly_theme_candidates_compare_against_last_published_not_blocked_can
     state = {"last_theme_published_date": "2026-12-01"}
     updater.run_theme_chart_candidates(
         {
+            "theme_charts_max_pages": 20,
+            "theme_charts_min_tmdb_votes": 1000,
             "theme_charts_refresh_basics": True,
             "theme_charts_auto_publish": True,
         },

@@ -452,7 +452,7 @@ def main() -> None:
                 last_mapping_attempt = attempted.get("theme-mapping:" + key, 0)
                 if (
                     now >= refresh_scheduled
-                    and state.get("last_successful_date") == key
+                    and index_database_path().is_file()
                     and state.get("last_theme_candidate_date") != key
                     and state.get("last_theme_mapping_refresh_date") != key
                     and time.time() - last_mapping_attempt >= retry_seconds

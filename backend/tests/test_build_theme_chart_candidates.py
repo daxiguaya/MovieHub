@@ -76,7 +76,7 @@ def test_imdb_first_builder_uses_all_qualified_ids_and_writes_review_only_pair(t
     assert report["quality"]["horror"]["eligible_candidates"] == 2
     assert report["quality"]["thriller"]["eligible_candidates"] == 2
     assert report["cross_chart_overlap"] == 1
-    assert report["quality"]["horror"]["rejected"]["imdb_documentary"] == 1
+    assert report["eligibility_audit"]["imdb_documentary"] == 1
     assert report["quality"]["horror"]["rejected"]["tmdb_documentary"] == 1
     assert (output / "horror.csv").is_file()
     assert (output / "thriller.csv").is_file()

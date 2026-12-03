@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -68,7 +69,7 @@ def _read_csv(path: Path, slug: str) -> list[dict[str, str]]:
             raise QualityGateError(f"{path.name} violates IMDb eligibility for {imdb_id}")
         if not isinstance(genre_ids, list) or CHARTS[slug] not in genre_ids or 99 in genre_ids:
             raise QualityGateError(f"{path.name} violates TMDB genre eligibility for {imdb_id}")
-        if "documentary" in (row.get("imdb_genres") or "").casefold().split(","):
+        if any(item.strip().casefold() == "documentary" for item in (row.get("imdb_genres") or "").split(",")):
             raise QualityGateError(f"{path.name} contains IMDb Documentary: {imdb_id}")
         if row.get("isAdult") not in {"0", "1"}:
             raise QualityGateError(f"{path.name} has invalid adult marker for {imdb_id}")
@@ -83,6 +84,8 @@ def validate_candidate_snapshot(snapshot_dir: Path, snapshot_date: str) -> tuple
         report = json.loads(report_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise QualityGateError("review-report.json is unreadable") from exc
+    if not isinstance(report, dict):
+        raise QualityGateError("review-report.json must contain a JSON object")
     if report.get("snapshot_date") != snapshot_date:
         raise QualityGateError("Candidate snapshot date does not match the scheduled date")
 
@@ -111,6 +114,8 @@ def validate_candidate_snapshot(snapshot_dir: Path, snapshot_date: str) -> tuple
 
     audit = report.get("audit") or {}
     eligibility = report.get("eligibility_audit") or {}
+    if not isinstance(audit, dict) or not isinstance(eligibility, dict):
+        raise QualityGateError("Candidate audit/eligibility report sections are malformed")
     expected_audit_count = int(eligibility.get("imdb_rating_qualified", -1))
     audit_ids = [str(record.get("imdb_id") or "") for record in audit_records]
     if len(audit_records) != expected_audit_count or len(audit_ids) != len(set(audit_ids)):
@@ -120,8 +125,11 @@ def validate_candidate_snapshot(snapshot_dir: Path, snapshot_date: str) -> tuple
     reason_counts: dict[str, int] = {}
     for record in audit_records:
         reason = str(record.get("decision") or "")
-        if not reason:
-            raise QualityGateError("Audit record is missing its decision")
+        if not reason or not re.fullmatch(r"tt[0-9]{7,12}", str(record.get("imdb_id") or "")):
+            raise QualityGateError("Audit record is missing a valid IMDb ID or decision")
+        included_in = record.get("included_in", [])
+        if not isinstance(included_in, list) or any(item not in CHARTS for item in included_in):
+            raise QualityGateError("Audit record has an invalid included_in chart list")
         reason_counts[reason] = reason_counts.get(reason, 0) + 1
     if reason_counts != audit.get("reason_counts"):
         raise QualityGateError("Audit decision counts do not match the quality report")
@@ -229,9 +237,24 @@ def publish_candidates(snapshot_dir: Path, snapshot_date: str) -> dict[str, Any]
                 {"snapshot_date": str(row["snapshot_date"]), "count": int(row["member_count"])}
                 if row else None
             )
-    for slug, count in expected.items():
-        if not latest[slug] or latest[slug]["snapshot_date"] != snapshot_date or latest[slug]["count"] != count:
-            raise RuntimeError(f"Post-publish verification failed for {slug}: {latest[slug]}")
+    try:
+        for slug, count in expected.items():
+            if not latest[slug] or latest[slug]["snapshot_date"] != snapshot_date or latest[slug]["count"] != count:
+                raise RuntimeError(f"Post-publish verification failed for {slug}: {latest[slug]}")
+    except Exception:
+        # Remove only the just-imported date. Older dated snapshots are retained,
+        # so the API immediately falls back to the previous published pair.
+        with theme_chart_service._LOCK, theme_chart_service._connect() as connection:
+            for slug in expected:
+                connection.execute(
+                    "DELETE FROM theme_chart_items WHERE snapshot_date=? AND chart_slug=?",
+                    (snapshot_date, slug),
+                )
+                connection.execute(
+                    "DELETE FROM theme_chart_snapshots WHERE snapshot_date=? AND chart_slug=?",
+                    (snapshot_date, slug),
+                )
+        raise
 
     return {
         "status": "published",

@@ -29,7 +29,7 @@ IMDb is the sole rating and ranking source. TMDB supplies the linked movie ident
 - IMDb rating and vote-count values are read from the existing local, read-only `imdb-ratings.sqlite3` index when a chart is requested. The order therefore follows the latest installed IMDb ratings index without rebuilding the membership snapshot.
 - A monthly candidate pair is generated automatically by the existing isolated IMDb updater on the configured day, after that day's IMDb ratings/index refresh succeeds.
 - Candidate generation writes private candidate artifacts and a per-title JSONL audit. With automatic publication enabled, the updater validates the artifacts and quality gates, then imports both charts atomically; a failed gate leaves the existing live snapshots unchanged.
-- The original JSONL audit and source files remain archival inputs; runtime chart requests do not rescan IMDb TSV files or repeat IMDb-to-TMDB matching.
+- The private per-title JSONL audit and source files remain archival inputs; runtime chart requests do not rescan IMDb TSV files or repeat IMDb-to-TMDB matching.
 
 ## Storage
 

@@ -532,9 +532,9 @@ def build_candidates(
         staging = Path(temp)
         _write_csv(staging / "horror.csv", charts["horror"])
         _write_csv(staging / "thriller.csv", charts["thriller"])
-        with (staging / "audit.jsonl").open("w", encoding="utf-8", newline="\\n") as audit_file:
+        with (staging / "audit.jsonl").open("w", encoding="utf-8", newline="") as audit_file:
             for audit in audit_rows:
-                audit_file.write(json.dumps(audit, ensure_ascii=False, sort_keys=True) + "\\n")
+                audit_file.write(json.dumps(audit, ensure_ascii=False, sort_keys=True) + "\n")
         report = {
             "snapshot_date": snapshot_date,
             "generated_at": datetime.now(timezone.utc).isoformat(),

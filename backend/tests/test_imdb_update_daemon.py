@@ -10,8 +10,10 @@ from scripts import imdb_update_daemon as updater
 def test_config_is_reloaded_from_mounted_json(tmp_path, monkeypatch):
     config_path = tmp_path / "imdb-update.json"
     monkeypatch.setattr(updater, "CONFIG_PATH", config_path)
-    assert updater.load_config()["enabled"] is True
-    assert updater.load_config()["auto_apply"] is True
+    assert updater.load_config()["enabled"] is False
+    assert updater.load_config()["auto_apply"] is False
+    assert updater.load_config()["theme_charts_enabled"] is False
+    assert updater.load_config()["theme_charts_auto_publish"] is False
     assert updater.load_config()["run_at"] == "00:00"
     assert updater.load_config()["timezone"] == "Asia/Shanghai"
 
@@ -25,6 +27,7 @@ def test_config_is_reloaded_from_mounted_json(tmp_path, monkeypatch):
     replacement.replace(config_path)
     config = updater.load_config()
     assert config["enabled"] is True
+    assert config["auto_apply"] is False
     assert config["run_at"] == "03:15"
 
 

@@ -32,7 +32,7 @@ def _make_snapshot(root):
         }
         row = {
             "imdb_id": imdb_id,
-            "title": f"Title {index}",
+            "title": f"Title {index:03d}",
             "year": "2000",
             "imdb_rating": "8.0",
             "imdb_votes": "30000",

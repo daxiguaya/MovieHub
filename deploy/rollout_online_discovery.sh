@@ -100,7 +100,7 @@ for filename in sys.argv[1:]:
         raise SystemExit("IMDb updater config must be a JSON object: " + filename)
     if not isinstance(config.get("enabled"), bool) or not isinstance(config.get("auto_apply"), bool):
         raise SystemExit("IMDb updater enabled/auto_apply must be booleans: " + filename)
-    if not isinstance(config.get("theme_charts_enabled", False), bool) or not isinstance(config.get("theme_charts_auto_publish", True), bool):
+    if not isinstance(config.get("theme_charts_enabled", False), bool) or not isinstance(config.get("theme_charts_auto_publish", False), bool):
         raise SystemExit("Theme chart enabled/auto-publish settings must be booleans: " + filename)
     hour, minute = (int(part) for part in config["run_at"].split(":"))
     if not (0 <= hour <= 23 and 0 <= minute <= 59):

@@ -337,15 +337,17 @@ def run_theme_chart_candidates(config: dict, state: dict, today: date) -> dict:
     if not settings.tmdb_api_read_token:
         raise RuntimeError("TMDB_API_READ_TOKEN is required for monthly theme chart generation")
     output_dir = Path(settings.data_dir) / "discovery" / "theme-chart-candidates" / today.isoformat()
-    previous_month_end = date.fromordinal(date(today.year, today.month, 1).toordinal() - 1)
-    previous_month_start = date(previous_month_end.year, previous_month_end.month, 1)
-    previous_dir = (
-        Path(settings.data_dir) / "discovery" / "theme-chart-candidates"
-        / previous_month_start.isoformat()
-    )
-    if not previous_dir.is_dir():
-        # The first generated month compares against the currently imported,
-        # manually reviewed initial pair rather than reporting an empty diff.
+    candidate_root = Path(settings.data_dir) / "discovery" / "theme-chart-candidates"
+    previous_dir = None
+    # Compare against the last successfully published pair, never a blocked
+    # candidate from the previous month. The initial reviewed snapshot is the
+    # baseline until the first automatic publication succeeds.
+    published_date = state.get("last_theme_published_date")
+    if published_date:
+        published_candidates = candidate_root / str(published_date)
+        if published_candidates.is_dir():
+            previous_dir = published_candidates
+    if previous_dir is None:
         initial_snapshot = (
             Path(settings.data_dir) / "discovery" / "theme-charts" / "2026-12-02"
         )
@@ -365,6 +367,8 @@ def run_theme_chart_candidates(config: dict, state: dict, today: date) -> dict:
     if config.get("theme_charts_auto_publish", False):
         publish_result = publish_candidates(output_dir, today.isoformat())
         result["automatic_publish"] = publish_result
+        if publish_result.get("status") == "published":
+            state["last_theme_published_date"] = today.isoformat()
         if publish_result.get("status") == "blocked":
             LOG.error(
                 "Automatic theme chart publication blocked; previous live snapshots remain active: %s",

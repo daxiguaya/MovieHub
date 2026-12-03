@@ -167,3 +167,43 @@ def test_automatic_publisher_imports_both_charts_atomically(tmp_path, monkeypatc
     assert result["counts"] == {"horror-high": 20, "thriller-high": 20}
     assert len(calls) == 1
     assert calls[0][2] == {"horror-high": 20, "thriller-high": 20}
+
+
+def test_failed_post_publish_verification_removes_new_snapshot_and_restores_old_head(tmp_path, monkeypatch):
+    root = tmp_path / "2027-01-01"
+    _make_snapshot(root)
+    monkeypatch.setattr(
+        publisher.theme_chart_service,
+        "import_snapshot",
+        lambda *args, **kwargs: {"horror-high": 20, "thriller-high": 20},
+    )
+    deleted = []
+
+    class FakeConnection:
+        def execute(self, sql, params):
+            if sql.startswith("SELECT"):
+                slug = params[0]
+                count = 19 if slug == "horror-high" else 20
+                return type("Result", (), {
+                    "fetchone": lambda self: {
+                        "snapshot_date": "2027-01-01",
+                        "member_count": count,
+                    }
+                })()
+            deleted.append((sql, params))
+            return None
+
+    @contextmanager
+    def fake_connect():
+        yield FakeConnection()
+
+    monkeypatch.setattr(publisher.theme_chart_service, "_connect", fake_connect)
+    try:
+        publisher.publish_candidates(root, "2027-01-01")
+    except RuntimeError as exc:
+        assert "Post-publish verification failed" in str(exc)
+    else:
+        raise AssertionError("post-publish mismatch must trigger rollback")
+
+    assert len(deleted) == 4
+    assert {params[1] for _sql, params in deleted} == {"horror-high", "thriller-high"}

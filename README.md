@@ -41,7 +41,7 @@ Availability depends on imported data, provider availability, and configured cre
 | Main database | MovieHub-owned SQLite database, explicit initialization and numbered migrations |
 | Provider cache and external favorites | Separate SQLite cache database |
 | IMDb ratings | Official IMDb non-commercial dataset, local catalogue fields plus a separate full ratings index |
-| IMDb theme charts | Separate SQLite database for reviewed monthly chart snapshots and cached details |
+| IMDb theme charts | Separate SQLite database for monthly chart snapshots and cached details |
 | Metadata/discovery | TMDB API; field-level provenance for imported metadata |
 | Reverse proxy | Existing Nginx Proxy Manager (NPM) |
 | Runtime | Docker Compose |

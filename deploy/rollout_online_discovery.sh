@@ -123,7 +123,7 @@ TARGET=$(git rev-parse --short origin/main)
 echo "[OK] Current code: $CURRENT; target main: $TARGET"
 echo "[OK] Compose valid; TMDB token and API key present (values hidden)."
 echo "[OK] Existing data, backup directory, NPM network, rollback images, and IMDb config found."
-echo "[OK] Deployment installs tracked IMDb config template; daily IMDb auto-apply and monthly quality-gated theme chart auto-publication are enabled."
+echo "[OK] Existing NAS IMDb runtime config will be preserved; effective schedule and automation flags will remain unchanged."
 
 if [ "$MODE" = "check" ]; then
   echo "[CHECK ONLY] No files, databases, images, or containers were changed."
@@ -131,7 +131,7 @@ if [ "$MODE" = "check" ]; then
   exit 0
 fi
 
-printf "This will fast-forward main, back up SQLite and IMDb config, migrate the database, ENABLE daily IMDb dataset updates and quality-gated automatic rating writes at 00:00 Asia/Shanghai, enable monthly quality-gated Horror/Thriller auto-publication, and recreate ONLY MovieHub backend, IMDb updater, and frontend. NPM gets a graceful reload, not a restart. Continue? [y/N] "
+printf "This will fast-forward main, back up SQLite and the current IMDb config, migrate the database, PRESERVE the existing IMDb runtime config without replacing it from the repository template, and recreate ONLY MovieHub backend, IMDb updater, and frontend. Existing daily rating and monthly chart automation settings will remain as configured. NPM gets a graceful reload, not a restart. Continue? [y/N] "
 read ANSWER
 [ "$ANSWER" = "y" ] || [ "$ANSWER" = "Y" ] || { echo "Cancelled; nothing deployed."; exit 0; }
 
@@ -285,7 +285,6 @@ ROLLBACK_CONFIG_BACKUP="$BACKUP_PATH/online-discovery-rollout-$STAMP/imdb-update
 ROLLBACK_NEEDED=1
 docker compose stop moviehub moviehub-imdb-updater
 docker compose run --rm --no-deps -T --name "moviehub-schema-migrate-$STAMP" moviehub python -m scripts.migrate
-install -m 0644 "$IMDB_CONFIG_TEMPLATE" "$IMDB_CONFIG_PATH"
 docker compose up -d --no-deps moviehub moviehub-imdb-updater moviehub-web
 
 wait_healthy() {
@@ -321,16 +320,18 @@ wait_running() {
 wait_running moviehub-imdb-updater
 
 docker exec moviehub-imdb-updater python - <<'PY'
+import json
 from scripts.imdb_update_daemon import load_config
 config = load_config()
-assert config["enabled"] is True, "IMDb scheduler must be enabled"
-assert config["auto_apply"] is True, "IMDb auto-apply must be enabled"
-assert config["run_at"] == "00:00"
-assert config["timezone"] == "Asia/Shanghai"
-assert config["min_index_rows"] == 100000
-assert config["theme_charts_enabled"] is True, "Monthly theme charts must be enabled"
-assert config["theme_charts_auto_publish"] is True, "Quality-gated automatic theme chart publication must be enabled"
-print("IMDb updater config verified: daily IMDb auto-apply and monthly quality-gated theme chart auto-publication enabled.")
+print("IMDb updater runtime config verified and preserved:")
+print(json.dumps({
+    "enabled": config["enabled"],
+    "auto_apply": config["auto_apply"],
+    "theme_charts_enabled": config["theme_charts_enabled"],
+    "theme_charts_auto_publish": config["theme_charts_auto_publish"],
+    "run_at": config["run_at"],
+    "timezone": config["timezone"],
+}, ensure_ascii=False, sort_keys=True))
 PY
 
 # NPM caches static proxy_pass hostname resolution until its workers reload.

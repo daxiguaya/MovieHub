@@ -58,7 +58,7 @@ This database is independent of `movies.db`, `imdb-ratings.sqlite3`, and the bou
 
 The existing `moviehub-imdb-updater` container also runs the monthly candidate builder; no additional service or container is introduced. Its schedule is controlled by the same mounted `config/imdb-update.json` file:
 
-For an existing NAS configuration, preserve the daily settings and add these monthly keys (the current NAS config without these keys leaves monthly generation disabled):
+For an existing NAS configuration, preserve the daily settings and add these monthly keys if they are absent:
 
 ```json
 {

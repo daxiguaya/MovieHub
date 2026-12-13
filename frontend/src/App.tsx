@@ -266,7 +266,6 @@ function DiscoveryListPage() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const [total, setTotal] = useState(0);
-  const [snapshotDate, setSnapshotDate] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -282,7 +281,6 @@ function DiscoveryListPage() {
       setPage(data.page);
       setTotalPages(data.total_pages);
       setTotal(data.total_results);
-      setSnapshotDate(data.chart.snapshot_date);
     } catch (err) {
       setError((err as Error).message);
     } finally {

@@ -227,7 +227,7 @@ function HomePage() {
         ))
       )}
       {!loading && !error && charts.length === 0 && (
-        <EmptyState title="榜单还没有数据" detail="先导入一份榜单快照，MovieHub 就会在这里展示它。" />
+        <EmptyState title="榜单还没有数据" detail="暂时没有可展示的榜单。" />
       )}
       <section className="discovery-note">
         <div className="note-icon">↗</div>
@@ -244,12 +244,12 @@ const DISCOVERY_LISTS: Record<string, {
 }> = {
   "horror-high": {
     title: "恐怖片高分榜",
-    description: "IMDb 评分不低于 7.0、投票数不少于 25,000 的恐怖电影",
+    description: "精选恐怖电影",
     genreId: 27
   },
   "thriller-high": {
     title: "惊悚片高分榜",
-    description: "IMDb 评分不低于 7.0、投票数不少于 25,000 的惊悚电影",
+    description: "精选惊悚电影",
     genreId: 53
   }
 };
@@ -266,7 +266,6 @@ function DiscoveryListPage() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const [total, setTotal] = useState(0);
-  const [snapshotDate, setSnapshotDate] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -282,7 +281,6 @@ function DiscoveryListPage() {
       setPage(data.page);
       setTotalPages(data.total_pages);
       setTotal(data.total_results);
-      setSnapshotDate(data.chart.snapshot_date);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -323,7 +321,7 @@ function DiscoveryListPage() {
       <PageHeading
         eyebrow="HORROR & THRILLER · IMDb"
         title={definition.title}
-        description={definition.description + "。成员按月度快照更新，榜内评分和排序读取本机 IMDb 评分索引。"}
+        description={definition.description}
         action={
           <label className="select-wrap">
             上映年份
@@ -335,7 +333,7 @@ function DiscoveryListPage() {
         }
       />
       <div className="result-caption">
-        <span>{selectedYear ? selectedYear + " 年 · " : "全部年份 · "}IMDb 评分排序 · 快照 {snapshotDate || "加载中"}</span>
+        <span>{selectedYear ? selectedYear + " 年 · " : "全部年份 · "}IMDb 评分排序</span>
         <span>{total.toLocaleString()} 部 · 第 {page} / {Math.max(totalPages, 1)} 页</span>
       </div>
       {error && <div className="inline-error">{error}</div>}
@@ -344,7 +342,7 @@ function DiscoveryListPage() {
           <div className="movie-grid">{items.map((item) => <ExternalMovieCard key={item.media_type + ":" + item.provider_id} item={item} />)}</div>
           {page < totalPages && <button className="secondary-button load-more" onClick={() => void load(page + 1, true)} disabled={loading}>{loading ? "正在加载…" : "加载下一页"}</button>}
         </>
-      ) : loading ? <Loading /> : <EmptyState title="暂时没有符合条件的作品" detail="请稍后重试，或检查专题数据文件是否已归档。" />}
+      ) : loading ? <Loading /> : <EmptyState title="暂时没有符合条件的作品" detail="请稍后再试。" />}
       <p className="tmdb-attribution">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
     </>
   );
@@ -392,7 +390,7 @@ function DiscoverySpotlight() {
   return (
     <section className="genre-spotlight">
       <div className="section-heading">
-        <div><div className="eyebrow">HORROR & THRILLER</div><h2>恐怖与惊悚专题</h2><p>IMDb 评分与投票数为唯一评分依据，TMDB 仅用于影片关联和详情。</p></div>
+        <div><div className="eyebrow">HORROR & THRILLER</div><h2>恐怖与惊悚专题</h2></div>
         <Link className="text-link" to="/search">更多类型筛选 <span>→</span></Link>
       </div>
       {loading ? <Loading label="正在加载恐怖与惊悚精选…" /> : lists.length === 0 ? (
@@ -1159,7 +1157,7 @@ function SearchPage() {
 
   return (
     <>
-      <PageHeading eyebrow="ONLINE DISCOVERY" title="搜索全网电影与剧集" description="在线搜索 TMDB 的电影和剧集目录；搜索结果按页加载，不会把全站资料一次性下载到 NAS。" />
+      <PageHeading eyebrow="ONLINE DISCOVERY" title="搜索全网电影与剧集" description="按片名搜索，或使用筛选条件发现作品。" />
       <form className="search-panel" onSubmit={submit}>
         <label className="search-input"><span>⌕</span><input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="输入片名，例如：异形、蝙蝠侠…" /></label>
         <label>影视类型<select value={type} onChange={(e) => setType(e.target.value as "all" | "movie" | "tv")}><option value="all">全部（关键词搜索）</option><option value="movie">电影</option><option value="tv">剧集</option></select></label>
@@ -1200,11 +1198,11 @@ function SearchPage() {
         </>
       ) : loading ? <Loading /> : hasSearched ? (
         <>
-          <EmptyState title="没有找到匹配的作品" detail="试试更短的片名，或放宽类型、地区、年份和评分条件。" />
+          <EmptyState title="没有找到匹配的作品" detail="试试其他关键词或调整筛选条件。" />
           {(onlinePage < onlinePages || nextCursor) && <button className="secondary-button load-more" onClick={() => void loadMoreCombined()} disabled={loading}>继续加载</button>}
         </>
       ) : (
-        <EmptyState title="输入片名或选择筛选条件" detail="关键词搜索覆盖在线电影和剧集；不输入关键词时，可以使用类型、地区、年份和评分发现作品。" />
+        <EmptyState title="输入片名或选择筛选条件" detail="输入片名，或选择筛选条件开始探索。" />
       )}
 
       <p className="tmdb-attribution">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
@@ -1295,7 +1293,6 @@ function MoviePage({ config }: { config: PublicConfig }) {
           <div className="detail-rating"><strong>★ {movie.imdb_rating?.toFixed(1) ?? "暂无评分"}</strong><span>IMDb · {movie.imdb_rating_count == null ? "暂无投票人数" : movie.imdb_rating_count.toLocaleString() + " 票"}</span></div>
           {(movie.douban_id || movie.douban_url) && <div className="detail-rating detail-rating-secondary"><strong>★ {movie.rating?.toFixed(1) ?? "暂无评分"}</strong><span>豆瓣 · {movie.rating_count == null ? "暂无评价人数" : movie.rating_count.toLocaleString() + " 人评价"}</span></div>}
           <div className="tag-row">{(movie.genres.length ? movie.genres : movie.tmdb_metadata?.genres ?? []).map((tag) => <span className="tag" key={tag}>{tag}</span>)}{(movie.regions.length ? movie.regions : movie.tmdb_metadata?.regions ?? []).map((tag) => <span className="tag muted-tag" key={tag}>{tag}</span>)}</div>
-          {movie.tmdb_metadata && <p className="detail-source-note">缺失的年份、类型、地区及演职员资料由 TMDB 补充；评分仅采用 IMDb 数据。</p>}
           <div className="detail-actions">
             <button className="primary-button" onClick={() => openXiaoyaSearch(config.xiaoyaSearchUrlTemplate, movie.title)} disabled={!config.xiaoyaSearchUrlTemplate}>在小雅中搜索 <span>↗</span></button>
             <button className={`secondary-button ${isFavorite ? "is-saved" : ""}`} onClick={() => void toggleFavorite()}>{isFavorite ? "♥ 已收藏" : "♡ 加入收藏"}</button>
@@ -1489,7 +1486,7 @@ function FavoritesPage() {
 
   return (
     <>
-      <PageHeading eyebrow="YOUR WATCHLIST" title="我的收藏" description="所有收藏集中展示；同一作品自动合并，移除时同步清理关联记录。" />
+      <PageHeading eyebrow="YOUR WATCHLIST" title="我的收藏" />
       {loading ? <Loading /> : error && (error.toLowerCase().includes("api key") || error.toLowerCase().includes("api_key")) ? (
         <section className="api-key-gate">
           <h2>连接收藏功能</h2>

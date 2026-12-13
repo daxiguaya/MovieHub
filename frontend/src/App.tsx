@@ -1001,8 +1001,10 @@ function SearchPage() {
       setOnlinePage(1);
       setOnlinePages(0);
       setPrefetching(false);
+      setLoading(false);
       setHasSearched(false);
     }
+    return () => { searchGeneration.current += 1; };
     // URL is the single source of truth for search state, including browser back/forward.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
@@ -1220,7 +1222,7 @@ function SearchPage() {
       ) : loading ? <Loading /> : hasSearched ? (
         <>
           <EmptyState title="没有找到匹配的作品" detail="试试其他关键词或调整筛选条件。" />
-          {(onlinePage < onlinePages || nextCursor) && <button className="secondary-button load-more" onClick={() => void loadMoreCombined()} disabled={loading}>继续加载</button>}
+          {(onlinePage < onlinePages || nextCursor) && <button className="secondary-button load-more" onClick={() => void loadMoreCombined()} disabled={loading || prefetching}>{prefetching ? "正在补充结果…" : "继续加载"}</button>}
         </>
       ) : (
         <EmptyState title="输入片名或选择筛选条件" detail="输入片名，或选择筛选条件开始探索。" />

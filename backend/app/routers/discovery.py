@@ -283,6 +283,8 @@ async def discover_online(
         "page": page,
         "total_pages": min(int(payload.get("total_pages") or 0), 500),
         "total_results": int(payload.get("total_results") or 0),
+        "filtered_page_results": len(results),
+        "quality_filter_applied": min_imdb_rating is not None or min_imdb_votes is not None,
         "items": results,
         "attribution": "This product uses the TMDB API but is not endorsed or certified by TMDB.",
     }

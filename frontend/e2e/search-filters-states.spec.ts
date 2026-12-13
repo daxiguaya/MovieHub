@@ -66,8 +66,8 @@ test("submits online Discover with dynamic multi-select filters and preserves se
 
   await page.goto("/search");
   await page.getByLabel("影视类型").selectOption("movie");
-  await page.getByLabel("最低 IMDb 评分（本地匹配）").selectOption("8");
-  await page.getByLabel("最低 IMDb 投票数（本地匹配）").fill("1000");
+  await page.getByLabel("最低 IMDb 评分（全网 + 本地）").selectOption("8");
+  await page.getByLabel("最低 IMDb 投票数（全网 + 本地）").fill("1000");
   await page.getByLabel("起始年份").fill("2020");
   await page.getByLabel("结束年份").fill("2024");
   await page.getByText("类型（可多选）").click();
@@ -94,7 +94,8 @@ test("submits online Discover with dynamic multi-select filters and preserves se
   expect(online.searchParams.get("media_type")).toBe("movie");
   expect(online.searchParams.get("with_genres")).toBe("18,878");
   expect(online.searchParams.get("region")).toBe("CN|JP");
-  expect(online.searchParams.get("min_rating")).toBeNull();
+  expect(online.searchParams.get("min_imdb_rating")).toBe("8");
+  expect(online.searchParams.get("min_imdb_votes")).toBe("1000");
   expect(online.searchParams.get("min_votes")).toBe("0");
   expect(online.searchParams.get("min_year")).toBe("2020");
   expect(online.searchParams.get("max_year")).toBe("2024");

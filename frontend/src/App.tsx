@@ -1090,8 +1090,14 @@ function SearchPage() {
               ...(searchParams.get("min_rating") ? { min_imdb_rating: searchParams.get("min_rating")! } : {}),
               ...(searchParams.get("min_rating_count") ? { min_imdb_votes: searchParams.get("min_rating_count")! } : {})
             }));
-        loadedItems.push(...data.items);
-        added += data.items.length;
+        const knownIds = new Set(loadedItems.map((item) => `${item.media_type}:${item.provider_id}`));
+        for (const item of data.items) {
+          const key = `${item.media_type}:${item.provider_id}`;
+          if (knownIds.has(key)) continue;
+          knownIds.add(key);
+          loadedItems.push(item);
+          added += 1;
+        }
         currentPage = data.page;
         currentPages = data.total_pages;
         scanned += 1;

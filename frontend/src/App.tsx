@@ -1054,42 +1054,65 @@ function SearchPage() {
     }
   }
 
-  function loadMoreOnline() {
+  async function loadMoreOnline() {
     if (onlinePage >= onlinePages || loading) return;
-    const nextPage = onlinePage + 1;
     const q = (searchParams.get("search") ?? "").trim();
     const requestedType = (searchParams.get("type") as "all" | "movie" | "tv" | null) ?? "all";
     const requestedSort = searchParams.get("sort") ?? "relevance";
-    const request = q.length >= 2
-      ? api.discoverySearch(
-          q,
-          requestedType,
-          nextPage,
-          searchParams.get("min_rating") ? Number(searchParams.get("min_rating")) : undefined,
-          searchParams.get("min_rating_count") ? Number(searchParams.get("min_rating_count")) : undefined
-        )
-      : api.discoveryDiscover(new URLSearchParams({
-          media_type: requestedType === "tv" ? "tv" : "movie",
-          page: String(nextPage),
-          min_votes: "0",
-          // Rating and vote sorting is applied to the loaded results using IMDb data.
-          // Keep TMDB pagination on the same stable order as the initial request.
-          sort_by: requestedSort === "year_desc"
-            ? (requestedType === "tv" ? "first_air_date.desc" : "primary_release_date.desc")
-            : "popularity.desc",
-          ...(searchParams.get("genre_ids") ? { with_genres: searchParams.get("genre_ids")!.split(/[|,]/).filter(Boolean).join(",") } : {}),
-          ...(searchParams.get("region_codes") ? { region: searchParams.get("region_codes")! } : {}),
-          ...(searchParams.get("min_year") ? { min_year: searchParams.get("min_year")! } : {}),
-          ...(searchParams.get("max_year") ? { max_year: searchParams.get("max_year")! } : {}),
-          ...(searchParams.get("min_rating") ? { min_imdb_rating: searchParams.get("min_rating")! } : {}),
-          ...(searchParams.get("min_rating_count") ? { min_imdb_votes: searchParams.get("min_rating_count")! } : {})
-        }));
+    let currentPage = onlinePage;
+    let currentPages = onlinePages;
+    const loadedItems = [...onlineResults];
+    let added = 0;
+    let scanned = 0;
     setLoading(true);
-    request.then((data) => {
-      setOnlineResults((current) => current.concat(data.items));
-      setOnlinePage(data.page);
-      setOnlinePages(data.total_pages);
-    }).catch((err: Error) => setOnlineError(err.message)).finally(() => setLoading(false));
+    try {
+      while (currentPage < currentPages && added < 20 && scanned < 5) {
+        const nextPage = currentPage + 1;
+        const data = q.length >= 2
+          ? await api.discoverySearch(
+              q,
+              requestedType,
+              nextPage,
+              searchParams.get("min_rating") ? Number(searchParams.get("min_rating")) : undefined,
+              searchParams.get("min_rating_count") ? Number(searchParams.get("min_rating_count")) : undefined
+            )
+          : await api.discoveryDiscover(new URLSearchParams({
+              media_type: requestedType === "tv" ? "tv" : "movie",
+              page: String(nextPage),
+              min_votes: "0",
+              sort_by: requestedSort === "year_desc"
+                ? (requestedType === "tv" ? "first_air_date.desc" : "primary_release_date.desc")
+                : "popularity.desc",
+              ...(searchParams.get("genre_ids") ? { with_genres: searchParams.get("genre_ids")!.split(/[|,]/).filter(Boolean).join(",") } : {}),
+              ...(searchParams.get("region_codes") ? { region: searchParams.get("region_codes")! } : {}),
+              ...(searchParams.get("min_year") ? { min_year: searchParams.get("min_year")! } : {}),
+              ...(searchParams.get("max_year") ? { max_year: searchParams.get("max_year")! } : {}),
+              ...(searchParams.get("min_rating") ? { min_imdb_rating: searchParams.get("min_rating")! } : {}),
+              ...(searchParams.get("min_rating_count") ? { min_imdb_votes: searchParams.get("min_rating_count")! } : {})
+            }));
+        loadedItems.push(...data.items);
+        added += data.items.length;
+        currentPage = data.page;
+        currentPages = data.total_pages;
+        scanned += 1;
+      }
+      setOnlineResults(loadedItems);
+      setOnlinePage(currentPage);
+      setOnlinePages(currentPages);
+    } catch (err) {
+      setOnlineError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadMoreCombined() {
+    setVisibleCount((current) => current + 20);
+    if (onlinePage < onlinePages) {
+      await loadMoreOnline();
+    } else if (nextCursor) {
+      await loadMoreLocal();
+    }
   }
 
   // Only stable provider IDs establish identity; same title/year alone can be different films.
@@ -1167,13 +1190,12 @@ function SearchPage() {
             {visibleOnlineResults.map((item) => <ExternalMovieCard key={item.media_type + ":" + item.provider_id} item={item} localMovie={findLinkedLocalMovie(item)} />)}
             {visibleLocalOnly.map((movie) => <MovieCard key={"local:" + movie.id} movie={movie} localMatch />)}
           </div>
-          {nextCursor && <button className="secondary-button load-more" onClick={() => { setVisibleCount((current) => current + 20); void loadMoreLocal(); }}>加载更多</button>}
-          {onlinePage < onlinePages && <button className="secondary-button load-more" onClick={() => { setVisibleCount((current) => current + 20); loadMoreOnline(); }} disabled={loading}>{loading ? "正在加载…" : "加载更多"}</button>
+          {(onlinePage < onlinePages || nextCursor) && <button className="secondary-button load-more" onClick={() => void loadMoreCombined()} disabled={loading}>{loading ? "正在加载…" : "加载更多"}</button>}
         </>
       ) : loading ? <Loading /> : hasSearched ? (
         <>
           <EmptyState title="没有找到匹配的作品" detail="试试更短的片名，或放宽类型、地区、年份和评分条件。" />
-          {onlinePage < onlinePages && <button className="secondary-button load-more" onClick={loadMoreOnline} disabled={loading}>继续加载</button>}
+          {(onlinePage < onlinePages || nextCursor) && <button className="secondary-button load-more" onClick={() => void loadMoreCombined()} disabled={loading}>继续加载</button>}
         </>
       ) : (
         <EmptyState title="输入片名或选择筛选条件" detail="关键词搜索覆盖在线电影和剧集；不输入关键词时，可以使用类型、地区、年份和评分发现作品。" />

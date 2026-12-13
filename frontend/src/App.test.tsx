@@ -178,6 +178,46 @@ describe("MovieHub frontend workflows", () => {
     expect(cards[1].textContent).not.toContain("TMDB 目录评分");
   });
 
+  it("automatically scans later pages to fill a 20-item combined search batch", async () => {
+    const fetchMock = installFetchMock((url) => {
+      if (url === "/api/config") return { xiaoyaSearchUrlTemplate: "" };
+      if (url.startsWith("/api/discovery/regions")) return { provider: "tmdb", regions: [] };
+      if (url.startsWith("/api/discovery/search?")) {
+        const page = Number(new URL(url, "http://localhost").searchParams.get("page"));
+        const start = page === 1 ? 1 : 6;
+        const count = page === 1 ? 5 : 15;
+        return {
+          provider: "tmdb", query: "测试", page, total_pages: 2, total_results: 100,
+          items: Array.from({ length: count }, (_, index) => ({
+            provider: "tmdb", provider_id: start + index, media_type: "movie",
+            title: "测试作品 " + (start + index), original_title: null, year: 2020,
+            rating: 7, rating_count: 1000, imdb_rating: 7.5, imdb_rating_count: 500,
+            poster_path: null, backdrop_path: null, genre_ids: []
+          })),
+          attribution: "TMDB"
+        };
+      }
+      if (url.startsWith("/api/movies?")) return { items: [], next_cursor: null, total: 0 };
+      throw new Error("Unexpected request: " + url);
+    });
+    const { container } = render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={["/search?search=测试"]}>
+        <App />
+      </MemoryRouter>
+    );
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([input]) => {
+        const url = String(input);
+        return url.startsWith("/api/discovery/search?") &&
+          new URL(url, "http://localhost").searchParams.get("page") === "2";
+      })).toBe(true);
+      expect(container.querySelectorAll(".movie-grid .movie-card")).toHaveLength(20);
+    });
+    expect(screen.queryByText(/TMDB 目录|本地匹配 \d+ 部|当前第/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/排序方式在结果栏右侧/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("排序方式")).toBeInTheDocument();
+  });
+
   it("does not expose favorite actions on online search result cards", async () => {
     const fetchMock = installFetchMock((url) => {
       if (url === "/api/config") return { xiaoyaSearchUrlTemplate: "" };

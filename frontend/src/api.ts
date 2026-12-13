@@ -93,8 +93,16 @@ export const api = {
   movie: (movieId: number) =>
     request<MovieDetail>(`/movies/id/${movieId}`),
   favorites: () => request<Favorite[]>("/favorites"),
-  discoverySearch: (query: string, mediaType: "all" | "movie" | "tv" = "all", page = 1) => {
+  discoverySearch: (
+    query: string,
+    mediaType: "all" | "movie" | "tv" = "all",
+    page = 1,
+    minImdbRating?: number,
+    minImdbVotes?: number
+  ) => {
     const params = new URLSearchParams({ q: query, media_type: mediaType, page: String(page) });
+    if (minImdbRating !== undefined) params.set("min_imdb_rating", String(minImdbRating));
+    if (minImdbVotes !== undefined) params.set("min_imdb_votes", String(minImdbVotes));
     return request<DiscoverySearchResponse>("/discovery/search?" + params.toString());
   },
   discoveryGenres: (mediaType: "movie" | "tv" = "movie") =>

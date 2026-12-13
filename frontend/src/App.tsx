@@ -1219,7 +1219,7 @@ function SearchPage() {
           </div>
           {(onlinePage < onlinePages || nextCursor) && <button className="secondary-button load-more" onClick={() => void loadMoreCombined()} disabled={loading || prefetching}>{loading ? "正在加载…" : prefetching ? "正在补充结果…" : "加载更多"}</button>}
         </>
-      ) : loading ? <Loading /> : hasSearched ? (
+      ) : loading || prefetching ? <Loading label={prefetching ? "正在继续搜索…" : "正在加载…"} /> : hasSearched ? (
         <>
           <EmptyState title="没有找到匹配的作品" detail="试试其他关键词或调整筛选条件。" />
           {(onlinePage < onlinePages || nextCursor) && <button className="secondary-button load-more" onClick={() => void loadMoreCombined()} disabled={loading || prefetching}>{prefetching ? "正在补充结果…" : "继续加载"}</button>}

@@ -835,11 +835,84 @@ function SearchPage() {
         setError((localResult.reason as Error).message);
       }
       if (onlineResult.status === "fulfilled" && onlineResult.value) {
-        const online = onlineResult.value;
-        setOnlineResults((current) => appendOnline ? current.concat(online.items) : online.items);
-        setOnlineTotal(online.total_results);
-        setOnlinePage(online.page);
-        setOnlinePages(online.total_pages);
+        let onlineItems = appendOnline ? [...onlineResults, ...onlineResult.value.items] : [...onlineResult.value.items];
+        let currentPage = onlineResult.value.page;
+        let totalPages = onlineResult.value.total_pages;
+        const localItems = localResult.status === "fulfilled"
+          ? (appendLocal ? [...results, ...localResult.value.items] : localResult.value.items)
+          : (appendLocal ? results : []);
+        const combinedUniqueCount = () => {
+          const identities = new Set<string>();
+          let count = 0;
+          for (const item of onlineItems) {
+            const keys = [
+              \`\${item.media_type}:tmdb:\${item.provider_id}\`,
+              item.imdb_id ? \`\${item.media_type}:imdb:\${item.imdb_id}\` : ""
+            ].filter(Boolean);
+            if (!keys.some((key) => identities.has(key))) {
+              count += 1;
+              keys.forEach((key) => identities.add(key));
+            }
+          }
+          for (const movie of localItems) {
+            const keys = [
+              movie.tmdb_id ? \`\${movie.type}:tmdb:\${movie.tmdb_id}\` : "",
+              movie.imdb_id ? \`\${movie.type}:imdb:\${movie.imdb_id}\` : ""
+            ].filter(Boolean);
+            if (keys.length && keys.some((key) => identities.has(key))) continue;
+            count += 1;
+            keys.forEach((key) => identities.add(key));
+            if (!keys.length) identities.add(\`\${movie.type}:local:\${movie.id}\`);
+          }
+          return count;
+        };
+        // Fill the first result batch instead of making users click through empty or sparse pages.
+        // Scan at most five TMDB pages per search to keep upstream requests bounded.
+        let scannedPages = 1;
+        while (
+          !appendOnline &&
+          onlinePromise &&
+          combinedUniqueCount() < 20 &&
+          currentPage < totalPages &&
+          scannedPages < 5
+        ) {
+          const nextPage = currentPage + 1;
+          try {
+            const nextData = q.length >= 2
+              ? await api.discoverySearch(
+                  q,
+                  requestedType,
+                  nextPage,
+                  params.get("min_rating") ? Number(params.get("min_rating")) : undefined,
+                  params.get("min_rating_count") ? Number(params.get("min_rating_count")) : undefined
+                )
+              : await api.discoveryDiscover(new URLSearchParams({
+                  media_type: requestedType === "tv" ? "tv" : "movie",
+                  page: String(nextPage),
+                  min_votes: "0",
+                  sort_by: requestedSort === "year_desc"
+                    ? (requestedType === "tv" ? "first_air_date.desc" : "primary_release_date.desc")
+                    : "popularity.desc",
+                  ...(genreIds ? { with_genres: genreIds } : {}),
+                  ...(selectedRegionCodes.length ? { region: selectedRegionCodes.join("|") } : {}),
+                  ...(requestedMinYear ? { min_year: requestedMinYear } : {}),
+                  ...(requestedMaxYear ? { max_year: requestedMaxYear } : {}),
+                  ...(params.get("min_rating") ? { min_imdb_rating: params.get("min_rating")! } : {}),
+                  ...(params.get("min_rating_count") ? { min_imdb_votes: params.get("min_rating_count")! } : {})
+                }));
+            onlineItems.push(...nextData.items);
+            currentPage = nextData.page;
+            totalPages = nextData.total_pages;
+            scannedPages += 1;
+          } catch (err) {
+            setOnlineError((err as Error).message);
+            break;
+          }
+        }
+        setOnlineResults(onlineItems);
+        setOnlineTotal(onlineResult.value.total_results);
+        setOnlinePage(currentPage);
+        setOnlinePages(totalPages);
       } else if (onlineResult.status === "rejected") {
         setOnlineError((onlineResult.reason as Error).message);
         if (!appendOnline) {
@@ -1050,8 +1123,8 @@ function SearchPage() {
       <form className="search-panel" onSubmit={submit}>
         <label className="search-input"><span>⌕</span><input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="输入片名，例如：异形、蝙蝠侠…" /></label>
         <label>影视类型<select value={type} onChange={(e) => setType(e.target.value as "all" | "movie" | "tv")}><option value="all">全部（关键词搜索）</option><option value="movie">电影</option><option value="tv">剧集</option></select></label>
-        <label>最低 IMDb 评分（全网 + 本地）<select value={minRating} onChange={(e) => setMinRating(e.target.value)}><option value="">不限</option><option value="5">5.0+</option><option value="6">6.0+</option><option value="7">7.0+</option><option value="8">8.0+</option></select></label>
-        <label>最低 IMDb 投票数（全网 + 本地）<input type="number" min="0" max="10000000" value={minRatingCount} onChange={(e) => setMinRatingCount(e.target.value)} placeholder="不限" /></label>
+        <label>最低 IMDb 评分<select value={minRating} onChange={(e) => setMinRating(e.target.value)}><option value="">不限</option><option value="5">5.0+</option><option value="6">6.0+</option><option value="7">7.0+</option><option value="8">8.0+</option></select></label>
+        <label>最低 IMDb 投票数<input type="number" min="0" max="10000000" value={minRatingCount} onChange={(e) => setMinRatingCount(e.target.value)} placeholder="不限" /></label>
         <label>起始年份<input type="number" min="1870" max="2100" value={minYear} onChange={(e) => setMinYear(e.target.value)} placeholder="例如 2000" /></label>
         <label>结束年份<input type="number" min="1870" max="2100" value={maxYear} onChange={(e) => setMaxYear(e.target.value)} placeholder="例如 2026" /></label>
         <div className="search-filter">
@@ -1074,8 +1147,7 @@ function SearchPage() {
         </div>
         <button className="primary-button" type="submit">搜索 / 筛选 <span>→</span></button>
       </form>
-      <p className="search-hint">排序方式在结果栏右侧，切换后立即生效并同步到网址。类型和制作国家/地区支持直接勾选及关键词查找，无需按住 Ctrl。多个类型必须同时符合（AND）；关键词搜索按片名匹配，组合筛选请清空关键词后使用。IMDb 评分和投票人数筛选同时作用于全网结果与本地匹配记录；启用任一质量条件时，IMDb 评分或投票人数缺失的作品不通过筛选。{keyword.trim().length >= 2 && sortBy !== "relevance" ? "关键词搜索按当前已加载的结果排序；加载更多后会重新排列全部已加载结果。" : "无关键词的条件发现使用 TMDB 服务端排序。"}</p>
-      <div className="result-caption"><span>TMDB 目录 {onlineTotal.toLocaleString()} 部 · 已筛选展示 {onlineResults.length.toLocaleString()} 部 · 本地匹配 {total.toLocaleString()} 部 · 当前第 {onlinePage || 1} 页</span><label className="result-sort">排序方式<select aria-label="排序方式" value={sortBy} onChange={(e) => changeSort(e.target.value)}><option value="relevance">综合 / 相关度</option><option value="rating_desc">评分从高到低</option><option value="rating_asc">评分从低到高</option><option value="votes_desc">投票人数从多到少</option><option value="year_desc">上映 / 首播时间从新到旧</option></select></label></div>
+      <div className="result-caption"><span>搜索结果</span><label className="result-sort">排序方式<select aria-label="排序方式" value={sortBy} onChange={(e) => changeSort(e.target.value)}><option value="relevance">综合 / 相关度</option><option value="rating_desc">评分从高到低</option><option value="rating_asc">评分从低到高</option><option value="votes_desc">投票人数从多到少</option><option value="year_desc">上映 / 首播时间从新到旧</option></select></label></div>
       {onlineError && <div className="inline-error">{onlineError}</div>}
       {error && <div className="inline-error">{error}</div>}
       {onlineResults.length > 0 || localOnly.length > 0 ? (

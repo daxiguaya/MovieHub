@@ -135,6 +135,8 @@ export interface DiscoverySearchResponse {
   page: number;
   total_pages: number;
   total_results: number;
+  filtered_page_results?: number;
+  quality_filter_applied?: boolean;
   items: DiscoveryItem[];
   attribution: string;
 }

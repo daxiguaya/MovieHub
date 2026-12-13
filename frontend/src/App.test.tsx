@@ -773,7 +773,7 @@ describe("MovieHub frontend workflows", () => {
     );
 
     expect((await screen.findAllByRole("link", { name: "First page" })).length).toBeGreaterThan(0);
-    await userEvent.click(screen.getByRole("button", { name: "加载更多在线结果" }));
+    await userEvent.click(screen.getByRole("button", { name: "加载更多" }));
 
     expect((await screen.findAllByRole("link", { name: "Second page" })).length).toBeGreaterThan(0);
     const discoverUrls = fetchMock.mock.calls.map(([input]) => String(input))

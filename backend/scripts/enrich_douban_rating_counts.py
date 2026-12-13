@@ -38,6 +38,10 @@ ROBOTS_URL = f"{DOUBAN_MOBILE}/robots.txt"
 USER_AGENT = "MovieHubDoubanMetadata/1.0 (self-hosted personal use)"
 REQUEST_DELAY_SECONDS = 2.5
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+# Explicit, subject-ID-scoped aliases for known Douban display-title variants.
+DOUBAN_TITLE_ALIASES = {
+    "35881440": {"唐顿庄园3盛世终章"},
+}
 
 
 class DoubanMetadataError(RuntimeError):
@@ -115,7 +119,11 @@ def _extract_count(movie: Movie, payload: dict[str, Any]) -> int | None:
         _normalise(movie.original_title),
     }
     stored_titles.discard("")
-    if not provider_titles.intersection(stored_titles):
+    allowed_aliases = {
+        _normalise(alias)
+        for alias in DOUBAN_TITLE_ALIASES.get(str(movie.douban_id), set())
+    }
+    if not provider_titles.intersection(stored_titles | allowed_aliases):
         raise ValueError(
             f"Douban title identity mismatch: stored={movie.title!r}, "
             f"provider={sorted(provider_titles)!r}"

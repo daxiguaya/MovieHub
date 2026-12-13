@@ -60,3 +60,44 @@ def test_missing_rating_object_returns_unknown():
         "id": "1292052",
         "title": "肖申克的救赎",
     }) is None
+
+
+
+def test_accepts_subject_scoped_downton_abbey_display_title_alias():
+    movie = _movie(
+        douban_id="35881440",
+        title="唐顿庄园3",
+        original_title="Downton Abbey: The Grand Finale",
+    )
+    assert _extract_count(movie, {
+        "id": "35881440",
+        "title": "唐顿庄园3盛世终章",
+        "rating": {"count": 20506},
+    }) == 20506
+
+
+def test_downton_abbey_alias_does_not_apply_to_another_subject_id():
+    movie = _movie(
+        douban_id="99999999",
+        title="唐顿庄园3",
+        original_title="Downton Abbey: The Grand Finale",
+    )
+    with pytest.raises(ValueError, match="title identity mismatch"):
+        _extract_count(movie, {
+            "id": "99999999",
+            "title": "唐顿庄园3盛世终章",
+            "rating": {"count": 20506},
+        })
+
+
+def test_accepts_chuck_life_official_subject_title():
+    movie = _movie(
+        douban_id="36399569",
+        title="查克的一生",
+        original_title="The Life of Chuck",
+    )
+    assert _extract_count(movie, {
+        "id": "36399569",
+        "title": "查克的一生",
+        "rating": {"count": 23331},
+    }) == 23331

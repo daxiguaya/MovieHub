@@ -846,8 +846,8 @@ function SearchPage() {
           let count = 0;
           for (const item of onlineItems) {
             const keys = [
-              \`\${item.media_type}:tmdb:\${item.provider_id}\`,
-              item.imdb_id ? \`\${item.media_type}:imdb:\${item.imdb_id}\` : ""
+              `\${item.media_type}:tmdb:\${item.provider_id}`,
+              item.imdb_id ? `\${item.media_type}:imdb:\${item.imdb_id}` : ""
             ].filter(Boolean);
             if (!keys.some((key) => identities.has(key))) {
               count += 1;
@@ -856,13 +856,13 @@ function SearchPage() {
           }
           for (const movie of localItems) {
             const keys = [
-              movie.tmdb_id ? \`\${movie.type}:tmdb:\${movie.tmdb_id}\` : "",
-              movie.imdb_id ? \`\${movie.type}:imdb:\${movie.imdb_id}\` : ""
+              movie.tmdb_id ? `\${movie.type}:tmdb:\${movie.tmdb_id}` : "",
+              movie.imdb_id ? `\${movie.type}:imdb:\${movie.imdb_id}` : ""
             ].filter(Boolean);
             if (keys.length && keys.some((key) => identities.has(key))) continue;
             count += 1;
             keys.forEach((key) => identities.add(key));
-            if (!keys.length) identities.add(\`\${movie.type}:local:\${movie.id}\`);
+            if (!keys.length) identities.add(`\${movie.type}:local:\${movie.id}`);
           }
           return count;
         };

@@ -187,7 +187,7 @@ describe("MovieHub frontend workflows", () => {
         const start = page === 1 ? 1 : 6;
         const count = page === 1 ? 5 : 15;
         return {
-          provider: "tmdb", query: "测试", page, total_pages: 2, total_results: 100,
+          provider: "tmdb", query: "自动补页测试", page, total_pages: 2, total_results: 100,
           items: Array.from({ length: count }, (_, index) => ({
             provider: "tmdb", provider_id: start + index, media_type: "movie",
             title: "测试作品 " + (start + index), original_title: null, year: 2020,
@@ -201,7 +201,7 @@ describe("MovieHub frontend workflows", () => {
       throw new Error("Unexpected request: " + url);
     });
     const { container } = render(
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={["/search?search=测试"]}>
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={["/search?search=自动补页测试"]}>
         <App />
       </MemoryRouter>
     );
@@ -216,6 +216,106 @@ describe("MovieHub frontend workflows", () => {
     expect(screen.queryByText(/TMDB 目录|本地匹配 \d+ 部|当前第/)).not.toBeInTheDocument();
     expect(screen.queryByText(/排序方式在结果栏右侧/)).not.toBeInTheDocument();
     expect(screen.getByLabelText("排序方式")).toBeInTheDocument();
+  });
+
+  it("renders the first TMDB page before sparse-result background prefetch finishes", async () => {
+    let releasePageTwo!: () => void;
+    let pageTwoStarted = false;
+    const pageTwoGate = new Promise<void>((resolve) => { releasePageTwo = resolve; });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/config") return jsonResponse({ xiaoyaSearchUrlTemplate: "" });
+      if (url.startsWith("/api/discovery/regions")) return jsonResponse({ provider: "tmdb", regions: [] });
+      if (url.startsWith("/api/discovery/genres")) return jsonResponse({ provider: "tmdb", genres: [] });
+      if (url.startsWith("/api/movies?")) return jsonResponse({ items: [], next_cursor: null, total: 0 });
+      if (url.startsWith("/api/discovery/search?")) {
+        const page = Number(new URL(url, "http://localhost").searchParams.get("page"));
+        if (page === 1) {
+          return jsonResponse({
+            provider: "tmdb", query: "首屏优先测试", page: 1, total_pages: 2, total_results: 2,
+            items: [{
+              provider: "tmdb", provider_id: 7101, media_type: "movie",
+              title: "第一页作品", original_title: null, year: 2024,
+              rating: 7, rating_count: 100, imdb_rating: null, imdb_rating_count: null,
+              poster_path: null, backdrop_path: null, genre_ids: []
+            }],
+            attribution: "TMDB"
+          });
+        }
+        pageTwoStarted = true;
+        await pageTwoGate;
+        return jsonResponse({
+          provider: "tmdb", query: "首屏优先测试", page: 2, total_pages: 2, total_results: 2,
+          items: [{
+            provider: "tmdb", provider_id: 7102, media_type: "movie",
+            title: "第二页作品", original_title: null, year: 2023,
+            rating: 7, rating_count: 100, imdb_rating: null, imdb_rating_count: null,
+            poster_path: null, backdrop_path: null, genre_ids: []
+          }],
+          attribution: "TMDB"
+        });
+      }
+      throw new Error("Unexpected request: " + url);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={["/search?search=首屏优先测试"]}>
+        <App />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole("link", { name: "第一页作品" })).toBeInTheDocument();
+    await waitFor(() => expect(pageTwoStarted).toBe(true));
+    expect(screen.queryByRole("link", { name: "第二页作品" })).not.toBeInTheDocument();
+
+    releasePageTwo();
+    expect(await screen.findByRole("link", { name: "第二页作品" })).toBeInTheDocument();
+  });
+
+  it("reuses recently searched TMDB pages from the short-lived cache", async () => {
+    const fetchMock = installFetchMock((url) => {
+      if (url === "/api/config") return { xiaoyaSearchUrlTemplate: "" };
+      if (url.startsWith("/api/discovery/regions")) return { provider: "tmdb", regions: [] };
+      if (url.startsWith("/api/discovery/genres")) return { provider: "tmdb", genres: [] };
+      if (url.startsWith("/api/movies?")) return { items: [], next_cursor: null, total: 0 };
+      if (url.startsWith("/api/discovery/search?")) {
+        const query = new URL(url, "http://localhost").searchParams.get("q");
+        const id = query === "缓存命中测试" ? 7201 : 7202;
+        return {
+          provider: "tmdb", query, page: 1, total_pages: 1, total_results: 1,
+          items: [{
+            provider: "tmdb", provider_id: id, media_type: "movie",
+            title: query === "缓存命中测试" ? "缓存作品" : "另一个作品",
+            original_title: null, year: 2024, rating: 7, rating_count: 100,
+            imdb_rating: null, imdb_rating_count: null,
+            poster_path: null, backdrop_path: null, genre_ids: []
+          }],
+          attribution: "TMDB"
+        };
+      }
+      throw new Error("Unexpected request: " + url);
+    });
+    render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={["/search?search=缓存命中测试"]}>
+        <Link to="/search?search=另一个关键词">切换搜索</Link>
+        <Link to="/search?search=缓存命中测试">重复搜索</Link>
+        <App />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole("link", { name: "缓存作品" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("link", { name: "切换搜索" }));
+    expect(await screen.findByRole("link", { name: "另一个作品" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("link", { name: "重复搜索" }));
+    expect(await screen.findByRole("link", { name: "缓存作品" })).toBeInTheDocument();
+
+    const cachedQueryRequests = fetchMock.mock.calls.filter(([input]) => {
+      const url = String(input);
+      return url.startsWith("/api/discovery/search?") &&
+        new URL(url, "http://localhost").searchParams.get("q") === "缓存命中测试";
+    });
+    expect(cachedQueryRequests).toHaveLength(1);
   });
 
   it("does not expose favorite actions on online search result cards", async () => {

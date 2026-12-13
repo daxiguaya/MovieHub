@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
   Link,
@@ -19,6 +19,7 @@ import type {
   ChartCompareResponse,
   DiscoveryDetail,
   DiscoveryItem,
+  DiscoverySearchResponse,
   ThemeChartItem,
   ExternalFavorite,
   ChartMovie,
@@ -708,6 +709,64 @@ function ChartPage() {
   );
 }
 
+
+const DISCOVERY_SEARCH_CACHE_TTL_MS = 2 * 60 * 1000;
+const discoverySearchPageCache = new Map<string, {
+  expiresAt: number;
+  data: DiscoverySearchResponse;
+}>();
+
+function getCachedDiscoveryPage(
+  key: string,
+  load: () => Promise<DiscoverySearchResponse>
+): Promise<DiscoverySearchResponse> {
+  const cached = discoverySearchPageCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.data);
+  if (cached) discoverySearchPageCache.delete(key);
+  return load().then((data) => {
+    discoverySearchPageCache.set(key, { expiresAt: Date.now() + DISCOVERY_SEARCH_CACHE_TTL_MS, data });
+    while (discoverySearchPageCache.size > 120) {
+      const oldestKey = discoverySearchPageCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      discoverySearchPageCache.delete(oldestKey);
+    }
+    return data;
+  });
+}
+
+function discoverySearchCacheKey(params: URLSearchParams, page: number): string {
+  const fields = [
+    "search", "type", "min_rating", "min_rating_count", "min_year",
+    "max_year", "sort", "genre_ids", "region_codes"
+  ];
+  return fields.map((field) => field + "=" + (params.get(field) ?? "")).join("&") + "&page=" + page;
+}
+
+function countCombinedUniqueResults(onlineItems: DiscoveryItem[], localItems: Movie[]): number {
+  const identities = new Set<string>();
+  let count = 0;
+  for (const item of onlineItems) {
+    const keys = [
+      `${item.media_type}:tmdb:${item.provider_id}`,
+      item.imdb_id ? `${item.media_type}:imdb:${item.imdb_id}` : ""
+    ].filter(Boolean);
+    if (keys.some((key) => identities.has(key))) continue;
+    count += 1;
+    keys.forEach((key) => identities.add(key));
+  }
+  for (const movie of localItems) {
+    const keys = [
+      movie.tmdb_id ? `${movie.type}:tmdb:${movie.tmdb_id}` : "",
+      movie.imdb_id ? `${movie.type}:imdb:${movie.imdb_id}` : ""
+    ].filter(Boolean);
+    if (keys.length && keys.some((key) => identities.has(key))) continue;
+    count += 1;
+    if (keys.length) keys.forEach((key) => identities.add(key));
+    else identities.add(`${movie.type}:local:${movie.id}`);
+  }
+  return count;
+}
+
 function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [keyword, setKeyword] = useState(searchParams.get("search") ?? "");
@@ -732,6 +791,8 @@ function SearchPage() {
   const [error, setError] = useState("");
   const [onlineError, setOnlineError] = useState("");
   const [hasSearched, setHasSearched] = useState(false);
+  const [prefetching, setPrefetching] = useState(false);
+  const searchGeneration = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -747,35 +808,67 @@ function SearchPage() {
     return () => { active = false; };
   }, [type]);
 
-  async function runSearch(params: URLSearchParams, appendLocal = false, appendOnline = false) {
+  function requestDiscoveryPage(params: URLSearchParams, page: number): Promise<DiscoverySearchResponse> {
     const q = (params.get("search") ?? "").trim();
     const requestedType = (params.get("type") as "all" | "movie" | "tv" | null) ?? "all";
-    const requestedMinYear = params.get("min_year") ?? "";
-    const requestedMaxYear = params.get("max_year") ?? "";
+    return getCachedDiscoveryPage(discoverySearchCacheKey(params, page), () => {
+      if (q.length >= 2) {
+        return api.discoverySearch(
+          q, requestedType, page,
+          params.get("min_rating") ? Number(params.get("min_rating")) : undefined,
+          params.get("min_rating_count") ? Number(params.get("min_rating_count")) : undefined
+        );
+      }
+      const requestedSort = params.get("sort") ?? "relevance";
+      const discoverParams = new URLSearchParams({
+        media_type: requestedType === "tv" ? "tv" : "movie",
+        page: String(page),
+        min_votes: "0",
+        sort_by: requestedSort === "year_desc"
+          ? (requestedType === "tv" ? "first_air_date.desc" : "primary_release_date.desc")
+          : "popularity.desc"
+      });
+      const genreIds = (params.get("genre_ids") ?? "").split(/[|,]/).filter(Boolean).join(",");
+      if (genreIds) discoverParams.set("with_genres", genreIds);
+      if (params.get("region_codes")) discoverParams.set("region", params.get("region_codes")!);
+      if (params.get("min_year")) discoverParams.set("min_year", params.get("min_year")!);
+      if (params.get("max_year")) discoverParams.set("max_year", params.get("max_year")!);
+      if (params.get("min_rating")) discoverParams.set("min_imdb_rating", params.get("min_rating")!);
+      if (params.get("min_rating_count")) discoverParams.set("min_imdb_votes", params.get("min_rating_count")!);
+      return api.discoveryDiscover(discoverParams);
+    });
+  }
+
+  async function runSearch(params: URLSearchParams, appendLocal = false, appendOnline = false) {
+    const generation = ++searchGeneration.current;
+    const isCurrent = () => searchGeneration.current === generation;
+    const q = (params.get("search") ?? "").trim();
+    const requestedType = (params.get("type") as "all" | "movie" | "tv" | null) ?? "all";
     const requestedSort = params.get("sort") ?? "relevance";
     const selectedGenreIds = (params.get("genre_ids") ?? "").split(/[|,]/).filter(Boolean);
     const selectedRegionCodes = (params.get("region_codes") ?? "").split("|").filter(Boolean);
-    const requestedPage = appendOnline ? onlinePage + 1 : 1;
-    // TMDB genre filters use comma for AND; normalize legacy pipe-separated URLs.
-    const genreIds = selectedGenreIds.join(",");
     const hasFilters = Boolean(
       params.get("genre_ids") || params.get("region_codes") || params.get("min_year") ||
       params.get("max_year") || params.get("min_rating") || params.get("min_rating_count") ||
       requestedSort !== "relevance"
     );
-    if (!appendLocal && !appendOnline) setVisibleCount(20);
+
+    if (!appendLocal && !appendOnline) {
+      setVisibleCount(20);
+      setResults([]);
+      setOnlineResults([]);
+      setNextCursor(null);
+      setOnlinePage(1);
+      setOnlinePages(0);
+    }
     setLoading(true);
+    setPrefetching(false);
     setHasSearched(true);
     setError("");
     setOnlineError("");
+
     try {
-      const localParams = new URLSearchParams();
-      if (q) localParams.set("search", q);
-      if (requestedType !== "all") localParams.set("type", requestedType);
-      if (params.get("min_rating")) localParams.set("min_rating", params.get("min_rating")!);
-      if (params.get("min_rating_count")) localParams.set("min_rating_count", params.get("min_rating_count")!);
-      if (params.get("min_year")) localParams.set("min_year", params.get("min_year")!);
-      if (params.get("max_year")) localParams.set("max_year", params.get("max_year")!);      const [resolvedGenreOptions, resolvedRegionOptions] = await Promise.all([
+      const [resolvedGenreOptions, resolvedRegionOptions] = await Promise.all([
         selectedGenreIds.length
           ? api.discoveryGenres(requestedType === "tv" ? "tv" : "movie").then((data) => data.genres)
           : Promise.resolve(genreOptions),
@@ -783,152 +876,108 @@ function SearchPage() {
           ? api.discoveryRegions().then((data) => data.regions)
           : Promise.resolve(regionOptions)
       ]);
+      if (!isCurrent()) return;
       if (selectedGenreIds.length && resolvedGenreOptions.length) setGenreOptions(resolvedGenreOptions);
       if (selectedRegionCodes.length && resolvedRegionOptions.length) setRegionOptions(resolvedRegionOptions);
-      const genreNames = selectedGenreIds.map((id) => resolvedGenreOptions.find((item) => String(item.id) === id)?.name).filter(Boolean);
-      const regionNames = selectedRegionCodes.map((code) => resolvedRegionOptions.find((item) => item.code === code)?.name).filter(Boolean);
+
+      const localParams = new URLSearchParams();
+      if (q) localParams.set("search", q);
+      if (requestedType !== "all") localParams.set("type", requestedType);
+      for (const key of ["min_rating", "min_rating_count", "min_year", "max_year"]) {
+        if (params.get(key)) localParams.set(key, params.get(key)!);
+      }
+      const genreNames = selectedGenreIds
+        .map((id) => resolvedGenreOptions.find((item) => String(item.id) === id)?.name)
+        .filter(Boolean);
+      const regionNames = selectedRegionCodes
+        .map((code) => resolvedRegionOptions.find((item) => item.code === code)?.name)
+        .filter(Boolean);
       if (genreNames.length) localParams.set("genres", genreNames.join(","));
       if (regionNames.length) localParams.set("regions", regionNames.join(","));
-      const hasLocalCriteria = localParams.toString().length > 0;
 
-      const localPromise = hasLocalCriteria
+      const localPromise = localParams.toString().length > 0
         ? api.movies(localParams)
         : Promise.resolve({ items: [] as Movie[], total: 0, next_cursor: null as string | null });
+      const onlinePromise = q.length >= 2 || hasFilters ? requestDiscoveryPage(params, 1) : null;
 
-      let onlinePromise: Promise<import("./types").DiscoverySearchResponse> | null = null;
-      if (q.length >= 2) {
-        onlinePromise = api.discoverySearch(
-          q,
-          requestedType,
-          requestedPage,
-          params.get("min_rating") ? Number(params.get("min_rating")) : undefined,
-          params.get("min_rating_count") ? Number(params.get("min_rating_count")) : undefined
-        );
-      } else if (hasFilters) {
-        const discoverParams = new URLSearchParams({
-          media_type: requestedType === "tv" ? "tv" : "movie",
-          page: String(requestedPage),
-          min_votes: "0",
-          sort_by: requestedSort === "year_desc" ? (requestedType === "tv" ? "first_air_date.desc" : "primary_release_date.desc") : "popularity.desc"
-        });
-        if (genreIds) discoverParams.set("with_genres", genreIds);
-        if (selectedRegionCodes.length) discoverParams.set("region", selectedRegionCodes.join("|"));
-        if (requestedMinYear) discoverParams.set("min_year", requestedMinYear);
-        if (requestedMaxYear) discoverParams.set("max_year", requestedMaxYear);
-        if (params.get("min_rating")) discoverParams.set("min_imdb_rating", params.get("min_rating")!);
-        if (params.get("min_rating_count")) discoverParams.set("min_imdb_votes", params.get("min_rating_count")!);
-        onlinePromise = api.discoveryDiscover(discoverParams);
-      }
+      const localTask = localPromise.then((local) => {
+        if (isCurrent()) {
+          setResults((current) => appendLocal ? current.concat(local.items) : local.items);
+          setNextCursor(local.next_cursor);
+        }
+        return local;
+      }).catch((err: Error) => {
+        if (isCurrent()) setError(err.message);
+        return null;
+      });
 
-      const [localResult, onlineResult] = await Promise.allSettled([
-        localPromise,
-        onlinePromise ?? Promise.resolve(null)
-      ]);
-      if (localResult.status === "fulfilled") {
-        const local = localResult.value;
-        setResults((current) => appendLocal ? current.concat(local.items) : local.items);
-
-        setNextCursor(local.next_cursor);
-      } else {
-        setError((localResult.reason as Error).message);
-      }
-      if (onlineResult.status === "fulfilled" && onlineResult.value) {
-        let onlineItems = appendOnline ? [...onlineResults, ...onlineResult.value.items] : [...onlineResult.value.items];
-        let currentPage = onlineResult.value.page;
-        let totalPages = onlineResult.value.total_pages;
-        const localItems = localResult.status === "fulfilled"
-          ? (appendLocal ? [...results, ...localResult.value.items] : localResult.value.items)
-          : (appendLocal ? results : []);
-        const combinedUniqueCount = () => {
-          const identities = new Set<string>();
-          let count = 0;
-          for (const item of onlineItems) {
-            const keys = [
-              `\${item.media_type}:tmdb:\${item.provider_id}`,
-              item.imdb_id ? `\${item.media_type}:imdb:\${item.imdb_id}` : ""
-            ].filter(Boolean);
-            if (!keys.some((key) => identities.has(key))) {
-              count += 1;
-              keys.forEach((key) => identities.add(key));
+      const onlineTask: Promise<DiscoverySearchResponse | null> = onlinePromise
+        ? onlinePromise.then((data) => {
+            if (isCurrent()) {
+              setOnlineResults(data.items);
+              setOnlinePage(data.page);
+              setOnlinePages(data.total_pages);
             }
-          }
-          for (const movie of localItems) {
-            const keys = [
-              movie.tmdb_id ? `\${movie.type}:tmdb:\${movie.tmdb_id}` : "",
-              movie.imdb_id ? `\${movie.type}:imdb:\${movie.imdb_id}` : ""
-            ].filter(Boolean);
-            if (keys.length && keys.some((key) => identities.has(key))) continue;
-            count += 1;
-            keys.forEach((key) => identities.add(key));
-            if (!keys.length) identities.add(`\${movie.type}:local:\${movie.id}`);
-          }
-          return count;
-        };
-        // Fill the first result batch instead of making users click through empty or sparse pages.
-        // Scan at most five TMDB pages per search to keep upstream requests bounded.
+            return data;
+          }).catch((err: Error) => {
+            if (isCurrent()) {
+              setOnlineError(err.message);
+              setOnlineResults([]);
+              setOnlinePage(1);
+              setOnlinePages(0);
+            }
+            return null;
+          })
+        : Promise.resolve(null).then((data) => {
+            if (isCurrent()) {
+              setOnlineResults([]);
+              setOnlinePage(1);
+              setOnlinePages(0);
+            }
+            return data;
+          });
+
+      // Local and online results paint independently as soon as each source responds.
+      const [localData, onlineData] = await Promise.all([localTask, onlineTask]);
+      if (!isCurrent() || !onlineData) return;
+
+      // Fill sparse or overlapping results in the background; the first page is already visible.
+      void (async () => {
+        let onlineItems = [...onlineData.items];
+        let currentPage = onlineData.page;
+        let totalPages = onlineData.total_pages;
         let scannedPages = 1;
-        while (
-          !appendOnline &&
-          onlinePromise &&
-          combinedUniqueCount() < 20 &&
+        setPrefetching(
           currentPage < totalPages &&
-          scannedPages < 5
-        ) {
-          const nextPage = currentPage + 1;
-          try {
-            const nextData = q.length >= 2
-              ? await api.discoverySearch(
-                  q,
-                  requestedType,
-                  nextPage,
-                  params.get("min_rating") ? Number(params.get("min_rating")) : undefined,
-                  params.get("min_rating_count") ? Number(params.get("min_rating_count")) : undefined
-                )
-              : await api.discoveryDiscover(new URLSearchParams({
-                  media_type: requestedType === "tv" ? "tv" : "movie",
-                  page: String(nextPage),
-                  min_votes: "0",
-                  sort_by: requestedSort === "year_desc"
-                    ? (requestedType === "tv" ? "first_air_date.desc" : "primary_release_date.desc")
-                    : "popularity.desc",
-                  ...(genreIds ? { with_genres: genreIds } : {}),
-                  ...(selectedRegionCodes.length ? { region: selectedRegionCodes.join("|") } : {}),
-                  ...(requestedMinYear ? { min_year: requestedMinYear } : {}),
-                  ...(requestedMaxYear ? { max_year: requestedMaxYear } : {}),
-                  ...(params.get("min_rating") ? { min_imdb_rating: params.get("min_rating")! } : {}),
-                  ...(params.get("min_rating_count") ? { min_imdb_votes: params.get("min_rating_count")! } : {})
-                }));
-            onlineItems.push(...nextData.items);
+          countCombinedUniqueResults(onlineItems, localData?.items ?? []) < 20
+        );
+        try {
+          while (
+            isCurrent() &&
+            countCombinedUniqueResults(onlineItems, localData?.items ?? []) < 20 &&
+            currentPage < totalPages &&
+            scannedPages < 5
+          ) {
+            const nextData = await requestDiscoveryPage(params, currentPage + 1);
+            if (!isCurrent()) return;
+            onlineItems = onlineItems.concat(nextData.items);
             currentPage = nextData.page;
             totalPages = nextData.total_pages;
             scannedPages += 1;
-          } catch (err) {
-            setOnlineError((err as Error).message);
-            break;
+            setOnlineResults(onlineItems);
+            setOnlinePage(currentPage);
+            setOnlinePages(totalPages);
           }
+        } catch (err) {
+          if (isCurrent()) setOnlineError((err as Error).message);
+        } finally {
+          if (isCurrent()) setPrefetching(false);
         }
-        setOnlineResults(onlineItems);
-
-        setOnlinePage(currentPage);
-        setOnlinePages(totalPages);
-      } else if (onlineResult.status === "rejected") {
-        setOnlineError((onlineResult.reason as Error).message);
-        if (!appendOnline) {
-          setOnlineResults([]);
-
-          setOnlinePage(1);
-          setOnlinePages(0);
-        }
-      } else if (!appendOnline) {
-        setOnlineResults([]);
-
-        setOnlinePage(1);
-        setOnlinePages(0);
-      }
+      })();
     } catch (err) {
-      setError((err as Error).message);
+      if (isCurrent()) setError((err as Error).message);
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }
 
@@ -945,11 +994,17 @@ function SearchPage() {
     setSelectedRegions((params.get("region_codes") ?? "").split("|").filter(Boolean));
     if (params.toString()) void runSearch(params);
     else {
+      searchGeneration.current += 1;
       setResults([]);
       setOnlineResults([]);
-
+      setNextCursor(null);
+      setOnlinePage(1);
+      setOnlinePages(0);
+      setPrefetching(false);
+      setLoading(false);
       setHasSearched(false);
     }
+    return () => { searchGeneration.current += 1; };
     // URL is the single source of truth for search state, including browser back/forward.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
@@ -1053,60 +1108,28 @@ function SearchPage() {
   }
 
   async function loadMoreOnline() {
-    if (onlinePage >= onlinePages || loading) return;
-    const q = (searchParams.get("search") ?? "").trim();
-    const requestedType = (searchParams.get("type") as "all" | "movie" | "tv" | null) ?? "all";
-    const requestedSort = searchParams.get("sort") ?? "relevance";
-    let currentPage = onlinePage;
-    let currentPages = onlinePages;
-    const loadedItems = [...onlineResults];
-    let added = 0;
-    let scanned = 0;
+    if (onlinePage >= onlinePages || loading || prefetching) return;
+    const nextPage = onlinePage + 1;
+    const generation = searchGeneration.current;
     setLoading(true);
     try {
-      while (currentPage < currentPages && added < 20 && scanned < 5) {
-        const nextPage = currentPage + 1;
-        const data = q.length >= 2
-          ? await api.discoverySearch(
-              q,
-              requestedType,
-              nextPage,
-              searchParams.get("min_rating") ? Number(searchParams.get("min_rating")) : undefined,
-              searchParams.get("min_rating_count") ? Number(searchParams.get("min_rating_count")) : undefined
-            )
-          : await api.discoveryDiscover(new URLSearchParams({
-              media_type: requestedType === "tv" ? "tv" : "movie",
-              page: String(nextPage),
-              min_votes: "0",
-              sort_by: requestedSort === "year_desc"
-                ? (requestedType === "tv" ? "first_air_date.desc" : "primary_release_date.desc")
-                : "popularity.desc",
-              ...(searchParams.get("genre_ids") ? { with_genres: searchParams.get("genre_ids")!.split(/[|,]/).filter(Boolean).join(",") } : {}),
-              ...(searchParams.get("region_codes") ? { region: searchParams.get("region_codes")! } : {}),
-              ...(searchParams.get("min_year") ? { min_year: searchParams.get("min_year")! } : {}),
-              ...(searchParams.get("max_year") ? { max_year: searchParams.get("max_year")! } : {}),
-              ...(searchParams.get("min_rating") ? { min_imdb_rating: searchParams.get("min_rating")! } : {}),
-              ...(searchParams.get("min_rating_count") ? { min_imdb_votes: searchParams.get("min_rating_count")! } : {})
-            }));
-        const knownIds = new Set(loadedItems.map((item) => `${item.media_type}:${item.provider_id}`));
-        for (const item of data.items) {
+      const data = await requestDiscoveryPage(searchParams, nextPage);
+      if (generation !== searchGeneration.current) return;
+      setOnlineResults((current) => {
+        const knownIds = new Set(current.map((item) => `${item.media_type}:${item.provider_id}`));
+        return current.concat(data.items.filter((item) => {
           const key = `${item.media_type}:${item.provider_id}`;
-          if (knownIds.has(key)) continue;
+          if (knownIds.has(key)) return false;
           knownIds.add(key);
-          loadedItems.push(item);
-          added += 1;
-        }
-        currentPage = data.page;
-        currentPages = data.total_pages;
-        scanned += 1;
-      }
-      setOnlineResults(loadedItems);
-      setOnlinePage(currentPage);
-      setOnlinePages(currentPages);
+          return true;
+        }));
+      });
+      setOnlinePage(data.page);
+      setOnlinePages(data.total_pages);
     } catch (err) {
-      setOnlineError((err as Error).message);
+      if (generation === searchGeneration.current) setOnlineError((err as Error).message);
     } finally {
-      setLoading(false);
+      if (generation === searchGeneration.current) setLoading(false);
     }
   }
 
@@ -1194,12 +1217,12 @@ function SearchPage() {
             {visibleOnlineResults.map((item) => <ExternalMovieCard key={item.media_type + ":" + item.provider_id} item={item} localMovie={findLinkedLocalMovie(item)} />)}
             {visibleLocalOnly.map((movie) => <MovieCard key={"local:" + movie.id} movie={movie} localMatch />)}
           </div>
-          {(onlinePage < onlinePages || nextCursor) && <button className="secondary-button load-more" onClick={() => void loadMoreCombined()} disabled={loading}>{loading ? "正在加载…" : "加载更多"}</button>}
+          {(onlinePage < onlinePages || nextCursor) && <button className="secondary-button load-more" onClick={() => void loadMoreCombined()} disabled={loading || prefetching}>{loading ? "正在加载…" : prefetching ? "正在补充结果…" : "加载更多"}</button>}
         </>
-      ) : loading ? <Loading /> : hasSearched ? (
+      ) : loading || prefetching ? <Loading label={prefetching ? "正在继续搜索…" : "正在加载…"} /> : hasSearched ? (
         <>
           <EmptyState title="没有找到匹配的作品" detail="试试其他关键词或调整筛选条件。" />
-          {(onlinePage < onlinePages || nextCursor) && <button className="secondary-button load-more" onClick={() => void loadMoreCombined()} disabled={loading}>继续加载</button>}
+          {(onlinePage < onlinePages || nextCursor) && <button className="secondary-button load-more" onClick={() => void loadMoreCombined()} disabled={loading || prefetching}>{prefetching ? "正在补充结果…" : "继续加载"}</button>}
         </>
       ) : (
         <EmptyState title="输入片名或选择筛选条件" detail="输入片名，或选择筛选条件开始探索。" />

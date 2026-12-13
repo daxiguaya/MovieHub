@@ -187,7 +187,7 @@ describe("MovieHub frontend workflows", () => {
         const start = page === 1 ? 1 : 6;
         const count = page === 1 ? 5 : 15;
         return {
-          provider: "tmdb", query: "测试", page, total_pages: 2, total_results: 100,
+          provider: "tmdb", query: "自动补页测试", page, total_pages: 2, total_results: 100,
           items: Array.from({ length: count }, (_, index) => ({
             provider: "tmdb", provider_id: start + index, media_type: "movie",
             title: "测试作品 " + (start + index), original_title: null, year: 2020,

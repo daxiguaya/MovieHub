@@ -66,8 +66,8 @@ test("submits online Discover with dynamic multi-select filters and preserves se
 
   await page.goto("/search");
   await page.getByLabel("影视类型").selectOption("movie");
-  await page.getByLabel("最低 IMDb 评分（全网 + 本地）").selectOption("8");
-  await page.getByLabel("最低 IMDb 投票数（全网 + 本地）").fill("1000");
+  await page.getByLabel("最低 IMDb 评分").selectOption("8");
+  await page.getByLabel("最低 IMDb 投票数").fill("1000");
   await page.getByLabel("起始年份").fill("2020");
   await page.getByLabel("结束年份").fill("2024");
   await page.getByText("类型（可多选）").click();

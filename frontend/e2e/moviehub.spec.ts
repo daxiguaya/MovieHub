@@ -269,7 +269,7 @@ test("searches by Chinese title and displays matching movie results", async ({ p
   await page.getByRole("button", { name: /搜索/ }).click();
 
   await expect(page.getByRole("link", { name: "星际穿越" }).first()).toBeVisible();
-  await expect(page.getByText(/1 部 · 本地匹配 1 部/)).toBeVisible();
+  await expect(page.getByText(/TMDB 目录|本地匹配 \d+ 部|当前第/)).toHaveCount(0);
   expect(new URL(page.url()).searchParams.get("search")).toBe("星际穿越");
 });
 

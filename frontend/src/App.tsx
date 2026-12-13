@@ -725,8 +725,7 @@ function SearchPage() {
   const [selectedRegions, setSelectedRegions] = useState<string[]>(searchParams.get("region_codes")?.split("|") ?? []);
   const [results, setResults] = useState<Movie[]>([]);
   const [onlineResults, setOnlineResults] = useState<DiscoveryItem[]>([]);
-  const [total, setTotal] = useState(0);
-  const [onlineTotal, setOnlineTotal] = useState(0);
+  const [visibleCount, setVisibleCount] = useState(20);
   const [onlinePage, setOnlinePage] = useState(1);
   const [onlinePages, setOnlinePages] = useState(0);
   const [resolvedLocalTmdbIds, setResolvedLocalTmdbIds] = useState<Record<number, string>>({});
@@ -766,6 +765,7 @@ function SearchPage() {
       params.get("max_year") || params.get("min_rating") || params.get("min_rating_count") ||
       requestedSort !== "relevance"
     );
+    if (!appendLocal && !appendOnline) setVisibleCount(20);
     setLoading(true);
     setHasSearched(true);
     setError("");
@@ -829,28 +829,101 @@ function SearchPage() {
       if (localResult.status === "fulfilled") {
         const local = localResult.value;
         setResults((current) => appendLocal ? current.concat(local.items) : local.items);
-        setTotal(local.total);
+
         setNextCursor(local.next_cursor);
       } else {
         setError((localResult.reason as Error).message);
       }
       if (onlineResult.status === "fulfilled" && onlineResult.value) {
-        const online = onlineResult.value;
-        setOnlineResults((current) => appendOnline ? current.concat(online.items) : online.items);
-        setOnlineTotal(online.total_results);
-        setOnlinePage(online.page);
-        setOnlinePages(online.total_pages);
+        let onlineItems = appendOnline ? [...onlineResults, ...onlineResult.value.items] : [...onlineResult.value.items];
+        let currentPage = onlineResult.value.page;
+        let totalPages = onlineResult.value.total_pages;
+        const localItems = localResult.status === "fulfilled"
+          ? (appendLocal ? [...results, ...localResult.value.items] : localResult.value.items)
+          : (appendLocal ? results : []);
+        const combinedUniqueCount = () => {
+          const identities = new Set<string>();
+          let count = 0;
+          for (const item of onlineItems) {
+            const keys = [
+              `\${item.media_type}:tmdb:\${item.provider_id}`,
+              item.imdb_id ? `\${item.media_type}:imdb:\${item.imdb_id}` : ""
+            ].filter(Boolean);
+            if (!keys.some((key) => identities.has(key))) {
+              count += 1;
+              keys.forEach((key) => identities.add(key));
+            }
+          }
+          for (const movie of localItems) {
+            const keys = [
+              movie.tmdb_id ? `\${movie.type}:tmdb:\${movie.tmdb_id}` : "",
+              movie.imdb_id ? `\${movie.type}:imdb:\${movie.imdb_id}` : ""
+            ].filter(Boolean);
+            if (keys.length && keys.some((key) => identities.has(key))) continue;
+            count += 1;
+            keys.forEach((key) => identities.add(key));
+            if (!keys.length) identities.add(`\${movie.type}:local:\${movie.id}`);
+          }
+          return count;
+        };
+        // Fill the first result batch instead of making users click through empty or sparse pages.
+        // Scan at most five TMDB pages per search to keep upstream requests bounded.
+        let scannedPages = 1;
+        while (
+          !appendOnline &&
+          onlinePromise &&
+          combinedUniqueCount() < 20 &&
+          currentPage < totalPages &&
+          scannedPages < 5
+        ) {
+          const nextPage = currentPage + 1;
+          try {
+            const nextData = q.length >= 2
+              ? await api.discoverySearch(
+                  q,
+                  requestedType,
+                  nextPage,
+                  params.get("min_rating") ? Number(params.get("min_rating")) : undefined,
+                  params.get("min_rating_count") ? Number(params.get("min_rating_count")) : undefined
+                )
+              : await api.discoveryDiscover(new URLSearchParams({
+                  media_type: requestedType === "tv" ? "tv" : "movie",
+                  page: String(nextPage),
+                  min_votes: "0",
+                  sort_by: requestedSort === "year_desc"
+                    ? (requestedType === "tv" ? "first_air_date.desc" : "primary_release_date.desc")
+                    : "popularity.desc",
+                  ...(genreIds ? { with_genres: genreIds } : {}),
+                  ...(selectedRegionCodes.length ? { region: selectedRegionCodes.join("|") } : {}),
+                  ...(requestedMinYear ? { min_year: requestedMinYear } : {}),
+                  ...(requestedMaxYear ? { max_year: requestedMaxYear } : {}),
+                  ...(params.get("min_rating") ? { min_imdb_rating: params.get("min_rating")! } : {}),
+                  ...(params.get("min_rating_count") ? { min_imdb_votes: params.get("min_rating_count")! } : {})
+                }));
+            onlineItems.push(...nextData.items);
+            currentPage = nextData.page;
+            totalPages = nextData.total_pages;
+            scannedPages += 1;
+          } catch (err) {
+            setOnlineError((err as Error).message);
+            break;
+          }
+        }
+        setOnlineResults(onlineItems);
+
+        setOnlinePage(currentPage);
+        setOnlinePages(totalPages);
       } else if (onlineResult.status === "rejected") {
         setOnlineError((onlineResult.reason as Error).message);
         if (!appendOnline) {
           setOnlineResults([]);
-          setOnlineTotal(0);
+
           setOnlinePage(1);
           setOnlinePages(0);
         }
       } else if (!appendOnline) {
         setOnlineResults([]);
-        setOnlineTotal(0);
+
         setOnlinePage(1);
         setOnlinePages(0);
       }
@@ -876,8 +949,7 @@ function SearchPage() {
     else {
       setResults([]);
       setOnlineResults([]);
-      setTotal(0);
-      setOnlineTotal(0);
+
       setHasSearched(false);
     }
     // URL is the single source of truth for search state, including browser back/forward.
@@ -982,42 +1054,71 @@ function SearchPage() {
     }
   }
 
-  function loadMoreOnline() {
+  async function loadMoreOnline() {
     if (onlinePage >= onlinePages || loading) return;
-    const nextPage = onlinePage + 1;
     const q = (searchParams.get("search") ?? "").trim();
     const requestedType = (searchParams.get("type") as "all" | "movie" | "tv" | null) ?? "all";
     const requestedSort = searchParams.get("sort") ?? "relevance";
-    const request = q.length >= 2
-      ? api.discoverySearch(
-          q,
-          requestedType,
-          nextPage,
-          searchParams.get("min_rating") ? Number(searchParams.get("min_rating")) : undefined,
-          searchParams.get("min_rating_count") ? Number(searchParams.get("min_rating_count")) : undefined
-        )
-      : api.discoveryDiscover(new URLSearchParams({
-          media_type: requestedType === "tv" ? "tv" : "movie",
-          page: String(nextPage),
-          min_votes: "0",
-          // Rating and vote sorting is applied to the loaded results using IMDb data.
-          // Keep TMDB pagination on the same stable order as the initial request.
-          sort_by: requestedSort === "year_desc"
-            ? (requestedType === "tv" ? "first_air_date.desc" : "primary_release_date.desc")
-            : "popularity.desc",
-          ...(searchParams.get("genre_ids") ? { with_genres: searchParams.get("genre_ids")!.split(/[|,]/).filter(Boolean).join(",") } : {}),
-          ...(searchParams.get("region_codes") ? { region: searchParams.get("region_codes")! } : {}),
-          ...(searchParams.get("min_year") ? { min_year: searchParams.get("min_year")! } : {}),
-          ...(searchParams.get("max_year") ? { max_year: searchParams.get("max_year")! } : {}),
-          ...(searchParams.get("min_rating") ? { min_imdb_rating: searchParams.get("min_rating")! } : {}),
-          ...(searchParams.get("min_rating_count") ? { min_imdb_votes: searchParams.get("min_rating_count")! } : {})
-        }));
+    let currentPage = onlinePage;
+    let currentPages = onlinePages;
+    const loadedItems = [...onlineResults];
+    let added = 0;
+    let scanned = 0;
     setLoading(true);
-    request.then((data) => {
-      setOnlineResults((current) => current.concat(data.items));
-      setOnlinePage(data.page);
-      setOnlinePages(data.total_pages);
-    }).catch((err: Error) => setOnlineError(err.message)).finally(() => setLoading(false));
+    try {
+      while (currentPage < currentPages && added < 20 && scanned < 5) {
+        const nextPage = currentPage + 1;
+        const data = q.length >= 2
+          ? await api.discoverySearch(
+              q,
+              requestedType,
+              nextPage,
+              searchParams.get("min_rating") ? Number(searchParams.get("min_rating")) : undefined,
+              searchParams.get("min_rating_count") ? Number(searchParams.get("min_rating_count")) : undefined
+            )
+          : await api.discoveryDiscover(new URLSearchParams({
+              media_type: requestedType === "tv" ? "tv" : "movie",
+              page: String(nextPage),
+              min_votes: "0",
+              sort_by: requestedSort === "year_desc"
+                ? (requestedType === "tv" ? "first_air_date.desc" : "primary_release_date.desc")
+                : "popularity.desc",
+              ...(searchParams.get("genre_ids") ? { with_genres: searchParams.get("genre_ids")!.split(/[|,]/).filter(Boolean).join(",") } : {}),
+              ...(searchParams.get("region_codes") ? { region: searchParams.get("region_codes")! } : {}),
+              ...(searchParams.get("min_year") ? { min_year: searchParams.get("min_year")! } : {}),
+              ...(searchParams.get("max_year") ? { max_year: searchParams.get("max_year")! } : {}),
+              ...(searchParams.get("min_rating") ? { min_imdb_rating: searchParams.get("min_rating")! } : {}),
+              ...(searchParams.get("min_rating_count") ? { min_imdb_votes: searchParams.get("min_rating_count")! } : {})
+            }));
+        const knownIds = new Set(loadedItems.map((item) => `${item.media_type}:${item.provider_id}`));
+        for (const item of data.items) {
+          const key = `${item.media_type}:${item.provider_id}`;
+          if (knownIds.has(key)) continue;
+          knownIds.add(key);
+          loadedItems.push(item);
+          added += 1;
+        }
+        currentPage = data.page;
+        currentPages = data.total_pages;
+        scanned += 1;
+      }
+      setOnlineResults(loadedItems);
+      setOnlinePage(currentPage);
+      setOnlinePages(currentPages);
+    } catch (err) {
+      setOnlineError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadMoreCombined() {
+    setVisibleCount((current) => current + 20);
+    if (onlinePage < onlinePages) {
+      await loadMoreOnline();
+    } else if (nextCursor) {
+      await loadMoreLocal();
+    }
   }
 
   // Only stable provider IDs establish identity; same title/year alone can be different films.
@@ -1042,7 +1143,19 @@ function SearchPage() {
       : sortBy === "rating_asc" ? compare(left.imdb_rating ?? null, right.imdb_rating ?? null, 1)
       : sortBy === "votes_desc" ? compare(left.imdb_rating_count ?? null, right.imdb_rating_count ?? null, -1)
       : sortBy === "year_desc" ? compare(left.year, right.year, -1) : 0;
-    return sortBy === "relevance" ? 0 : result || left.title.localeCompare(right.title, "zh-CN");  });
+    return sortBy === "relevance" ? 0 : result || left.title.localeCompare(right.title, "zh-CN");
+  });
+  const sortedOnlineResults = [...onlineResults].sort((left, right) => {
+    const compare = (x: number | null, y: number | null, direction: 1 | -1) =>
+      x == null ? (y == null ? 0 : 1) : y == null ? -1 : (x - y) * direction;
+    const result = sortBy === "rating_desc" ? compare(left.imdb_rating ?? null, right.imdb_rating ?? null, -1)
+      : sortBy === "rating_asc" ? compare(left.imdb_rating ?? null, right.imdb_rating ?? null, 1)
+      : sortBy === "votes_desc" ? compare(left.imdb_rating_count ?? null, right.imdb_rating_count ?? null, -1)
+      : sortBy === "year_desc" ? compare(left.year, right.year, -1) : 0;
+    return sortBy === "relevance" ? 0 : result || left.title.localeCompare(right.title, "zh-CN");
+  });
+  const visibleOnlineResults = sortedOnlineResults.slice(0, visibleCount);
+  const visibleLocalOnly = sortedLocalOnly.slice(0, Math.max(0, visibleCount - visibleOnlineResults.length));
 
   return (
     <>
@@ -1050,8 +1163,8 @@ function SearchPage() {
       <form className="search-panel" onSubmit={submit}>
         <label className="search-input"><span>⌕</span><input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="输入片名，例如：异形、蝙蝠侠…" /></label>
         <label>影视类型<select value={type} onChange={(e) => setType(e.target.value as "all" | "movie" | "tv")}><option value="all">全部（关键词搜索）</option><option value="movie">电影</option><option value="tv">剧集</option></select></label>
-        <label>最低 IMDb 评分（全网 + 本地）<select value={minRating} onChange={(e) => setMinRating(e.target.value)}><option value="">不限</option><option value="5">5.0+</option><option value="6">6.0+</option><option value="7">7.0+</option><option value="8">8.0+</option></select></label>
-        <label>最低 IMDb 投票数（全网 + 本地）<input type="number" min="0" max="10000000" value={minRatingCount} onChange={(e) => setMinRatingCount(e.target.value)} placeholder="不限" /></label>
+        <label>最低 IMDb 评分<select value={minRating} onChange={(e) => setMinRating(e.target.value)}><option value="">不限</option><option value="5">5.0+</option><option value="6">6.0+</option><option value="7">7.0+</option><option value="8">8.0+</option></select></label>
+        <label>最低 IMDb 投票数<input type="number" min="0" max="10000000" value={minRatingCount} onChange={(e) => setMinRatingCount(e.target.value)} placeholder="不限" /></label>
         <label>起始年份<input type="number" min="1870" max="2100" value={minYear} onChange={(e) => setMinYear(e.target.value)} placeholder="例如 2000" /></label>
         <label>结束年份<input type="number" min="1870" max="2100" value={maxYear} onChange={(e) => setMaxYear(e.target.value)} placeholder="例如 2026" /></label>
         <div className="search-filter">
@@ -1074,25 +1187,22 @@ function SearchPage() {
         </div>
         <button className="primary-button" type="submit">搜索 / 筛选 <span>→</span></button>
       </form>
-      <p className="search-hint">排序方式在结果栏右侧，切换后立即生效并同步到网址。类型和制作国家/地区支持直接勾选及关键词查找，无需按住 Ctrl。多个类型必须同时符合（AND）；关键词搜索按片名匹配，组合筛选请清空关键词后使用。IMDb 评分和投票人数筛选同时作用于全网结果与本地匹配记录；启用任一质量条件时，IMDb 评分或投票人数缺失的作品不通过筛选。{keyword.trim().length >= 2 && sortBy !== "relevance" ? "关键词搜索按当前已加载的结果排序；加载更多后会重新排列全部已加载结果。" : "无关键词的条件发现使用 TMDB 服务端排序。"}</p>
-      <div className="result-caption"><span>TMDB 目录 {onlineTotal.toLocaleString()} 部 · 已筛选展示 {onlineResults.length.toLocaleString()} 部 · 本地匹配 {total.toLocaleString()} 部 · 当前第 {onlinePage || 1} 页</span><label className="result-sort">排序方式<select aria-label="排序方式" value={sortBy} onChange={(e) => changeSort(e.target.value)}><option value="relevance">综合 / 相关度</option><option value="rating_desc">评分从高到低</option><option value="rating_asc">评分从低到高</option><option value="votes_desc">投票人数从多到少</option><option value="year_desc">上映 / 首播时间从新到旧</option></select></label></div>
+      <div className="result-caption"><span>搜索结果</span><label className="result-sort">排序方式<select aria-label="排序方式" value={sortBy} onChange={(e) => changeSort(e.target.value)}><option value="relevance">综合 / 相关度</option><option value="rating_desc">评分从高到低</option><option value="rating_asc">评分从低到高</option><option value="votes_desc">投票人数从多到少</option><option value="year_desc">上映 / 首播时间从新到旧</option></select></label></div>
       {onlineError && <div className="inline-error">{onlineError}</div>}
       {error && <div className="inline-error">{error}</div>}
-      {onlineResults.length > 0 || localOnly.length > 0 ? (
+      {visibleOnlineResults.length > 0 || visibleLocalOnly.length > 0 ? (
         <>
           <div className="movie-grid">
-            {[...onlineResults].sort((left, right) => {
-              const compare = (x: number | null, y: number | null, direction: 1 | -1) => x == null ? (y == null ? 0 : 1) : y == null ? -1 : (x - y) * direction;
-              const result = sortBy === "rating_desc" ? compare(left.imdb_rating ?? null, right.imdb_rating ?? null, -1) : sortBy === "rating_asc" ? compare(left.imdb_rating ?? null, right.imdb_rating ?? null, 1) : sortBy === "votes_desc" ? compare(left.imdb_rating_count ?? null, right.imdb_rating_count ?? null, -1) : sortBy === "year_desc" ? compare(left.year, right.year, -1) : 0;
-              return sortBy === "relevance" ? 0 : result || left.title.localeCompare(right.title, "zh-CN");
-            }).map((item) => <ExternalMovieCard key={item.media_type + ":" + item.provider_id} item={item} localMovie={findLinkedLocalMovie(item)} />)}
-            {sortedLocalOnly.map((movie) => <MovieCard key={"local:" + movie.id} movie={movie} localMatch />)}
+            {visibleOnlineResults.map((item) => <ExternalMovieCard key={item.media_type + ":" + item.provider_id} item={item} localMovie={findLinkedLocalMovie(item)} />)}
+            {visibleLocalOnly.map((movie) => <MovieCard key={"local:" + movie.id} movie={movie} localMatch />)}
           </div>
-          {nextCursor && <button className="secondary-button load-more" onClick={loadMoreLocal}>加载更多本地匹配</button>}
-          {onlinePage < onlinePages && <button className="secondary-button load-more" onClick={loadMoreOnline} disabled={loading}>{loading ? "正在加载…" : "加载更多在线结果"}</button>}
+          {(onlinePage < onlinePages || nextCursor) && <button className="secondary-button load-more" onClick={() => void loadMoreCombined()} disabled={loading}>{loading ? "正在加载…" : "加载更多"}</button>}
         </>
       ) : loading ? <Loading /> : hasSearched ? (
-        <EmptyState title="没有找到匹配的作品" detail="试试更短的片名，或放宽类型、地区、年份和评分条件。" />
+        <>
+          <EmptyState title="没有找到匹配的作品" detail="试试更短的片名，或放宽类型、地区、年份和评分条件。" />
+          {(onlinePage < onlinePages || nextCursor) && <button className="secondary-button load-more" onClick={() => void loadMoreCombined()} disabled={loading}>继续加载</button>}
+        </>
       ) : (
         <EmptyState title="输入片名或选择筛选条件" detail="关键词搜索覆盖在线电影和剧集；不输入关键词时，可以使用类型、地区、年份和评分发现作品。" />
       )}

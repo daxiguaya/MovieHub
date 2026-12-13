@@ -725,8 +725,7 @@ function SearchPage() {
   const [selectedRegions, setSelectedRegions] = useState<string[]>(searchParams.get("region_codes")?.split("|") ?? []);
   const [results, setResults] = useState<Movie[]>([]);
   const [onlineResults, setOnlineResults] = useState<DiscoveryItem[]>([]);
-  const [total, setTotal] = useState(0);
-  const [onlineTotal, setOnlineTotal] = useState(0);
+  const [visibleCount, setVisibleCount] = useState(20);
   const [onlinePage, setOnlinePage] = useState(1);
   const [onlinePages, setOnlinePages] = useState(0);
   const [resolvedLocalTmdbIds, setResolvedLocalTmdbIds] = useState<Record<number, string>>({});
@@ -766,6 +765,7 @@ function SearchPage() {
       params.get("max_year") || params.get("min_rating") || params.get("min_rating_count") ||
       requestedSort !== "relevance"
     );
+    if (!appendLocal && !appendOnline) setVisibleCount(20);
     setLoading(true);
     setHasSearched(true);
     setError("");
@@ -829,7 +829,7 @@ function SearchPage() {
       if (localResult.status === "fulfilled") {
         const local = localResult.value;
         setResults((current) => appendLocal ? current.concat(local.items) : local.items);
-        setTotal(local.total);
+
         setNextCursor(local.next_cursor);
       } else {
         setError((localResult.reason as Error).message);
@@ -910,20 +910,20 @@ function SearchPage() {
           }
         }
         setOnlineResults(onlineItems);
-        setOnlineTotal(onlineResult.value.total_results);
+
         setOnlinePage(currentPage);
         setOnlinePages(totalPages);
       } else if (onlineResult.status === "rejected") {
         setOnlineError((onlineResult.reason as Error).message);
         if (!appendOnline) {
           setOnlineResults([]);
-          setOnlineTotal(0);
+
           setOnlinePage(1);
           setOnlinePages(0);
         }
       } else if (!appendOnline) {
         setOnlineResults([]);
-        setOnlineTotal(0);
+
         setOnlinePage(1);
         setOnlinePages(0);
       }
@@ -949,8 +949,7 @@ function SearchPage() {
     else {
       setResults([]);
       setOnlineResults([]);
-      setTotal(0);
-      setOnlineTotal(0);
+
       setHasSearched(false);
     }
     // URL is the single source of truth for search state, including browser back/forward.
@@ -1115,7 +1114,19 @@ function SearchPage() {
       : sortBy === "rating_asc" ? compare(left.imdb_rating ?? null, right.imdb_rating ?? null, 1)
       : sortBy === "votes_desc" ? compare(left.imdb_rating_count ?? null, right.imdb_rating_count ?? null, -1)
       : sortBy === "year_desc" ? compare(left.year, right.year, -1) : 0;
-    return sortBy === "relevance" ? 0 : result || left.title.localeCompare(right.title, "zh-CN");  });
+    return sortBy === "relevance" ? 0 : result || left.title.localeCompare(right.title, "zh-CN");
+  });
+  const sortedOnlineResults = [...onlineResults].sort((left, right) => {
+    const compare = (x: number | null, y: number | null, direction: 1 | -1) =>
+      x == null ? (y == null ? 0 : 1) : y == null ? -1 : (x - y) * direction;
+    const result = sortBy === "rating_desc" ? compare(left.imdb_rating ?? null, right.imdb_rating ?? null, -1)
+      : sortBy === "rating_asc" ? compare(left.imdb_rating ?? null, right.imdb_rating ?? null, 1)
+      : sortBy === "votes_desc" ? compare(left.imdb_rating_count ?? null, right.imdb_rating_count ?? null, -1)
+      : sortBy === "year_desc" ? compare(left.year, right.year, -1) : 0;
+    return sortBy === "relevance" ? 0 : result || left.title.localeCompare(right.title, "zh-CN");
+  });
+  const visibleOnlineResults = sortedOnlineResults.slice(0, visibleCount);
+  const visibleLocalOnly = sortedLocalOnly.slice(0, Math.max(0, visibleCount - visibleOnlineResults.length));
 
   return (
     <>
@@ -1150,21 +1161,20 @@ function SearchPage() {
       <div className="result-caption"><span>搜索结果</span><label className="result-sort">排序方式<select aria-label="排序方式" value={sortBy} onChange={(e) => changeSort(e.target.value)}><option value="relevance">综合 / 相关度</option><option value="rating_desc">评分从高到低</option><option value="rating_asc">评分从低到高</option><option value="votes_desc">投票人数从多到少</option><option value="year_desc">上映 / 首播时间从新到旧</option></select></label></div>
       {onlineError && <div className="inline-error">{onlineError}</div>}
       {error && <div className="inline-error">{error}</div>}
-      {onlineResults.length > 0 || localOnly.length > 0 ? (
+      {visibleOnlineResults.length > 0 || visibleLocalOnly.length > 0 ? (
         <>
           <div className="movie-grid">
-            {[...onlineResults].sort((left, right) => {
-              const compare = (x: number | null, y: number | null, direction: 1 | -1) => x == null ? (y == null ? 0 : 1) : y == null ? -1 : (x - y) * direction;
-              const result = sortBy === "rating_desc" ? compare(left.imdb_rating ?? null, right.imdb_rating ?? null, -1) : sortBy === "rating_asc" ? compare(left.imdb_rating ?? null, right.imdb_rating ?? null, 1) : sortBy === "votes_desc" ? compare(left.imdb_rating_count ?? null, right.imdb_rating_count ?? null, -1) : sortBy === "year_desc" ? compare(left.year, right.year, -1) : 0;
-              return sortBy === "relevance" ? 0 : result || left.title.localeCompare(right.title, "zh-CN");
-            }).map((item) => <ExternalMovieCard key={item.media_type + ":" + item.provider_id} item={item} localMovie={findLinkedLocalMovie(item)} />)}
-            {sortedLocalOnly.map((movie) => <MovieCard key={"local:" + movie.id} movie={movie} localMatch />)}
+            {visibleOnlineResults.map((item) => <ExternalMovieCard key={item.media_type + ":" + item.provider_id} item={item} localMovie={findLinkedLocalMovie(item)} />)}
+            {visibleLocalOnly.map((movie) => <MovieCard key={"local:" + movie.id} movie={movie} localMatch />)}
           </div>
-          {nextCursor && <button className="secondary-button load-more" onClick={loadMoreLocal}>加载更多本地匹配</button>}
-          {onlinePage < onlinePages && <button className="secondary-button load-more" onClick={loadMoreOnline} disabled={loading}>{loading ? "正在加载…" : "加载更多在线结果"}</button>}
+          {nextCursor && <button className="secondary-button load-more" onClick={() => { setVisibleCount((current) => current + 20); void loadMoreLocal(); }}>加载更多</button>}
+          {onlinePage < onlinePages && <button className="secondary-button load-more" onClick={() => { setVisibleCount((current) => current + 20); loadMoreOnline(); }} disabled={loading}>{loading ? "正在加载…" : "加载更多"}</button>
         </>
       ) : loading ? <Loading /> : hasSearched ? (
-        <EmptyState title="没有找到匹配的作品" detail="试试更短的片名，或放宽类型、地区、年份和评分条件。" />
+        <>
+          <EmptyState title="没有找到匹配的作品" detail="试试更短的片名，或放宽类型、地区、年份和评分条件。" />
+          {onlinePage < onlinePages && <button className="secondary-button load-more" onClick={loadMoreOnline} disabled={loading}>继续加载</button>}
+        </>
       ) : (
         <EmptyState title="输入片名或选择筛选条件" detail="关键词搜索覆盖在线电影和剧集；不输入关键词时，可以使用类型、地区、年份和评分发现作品。" />
       )}

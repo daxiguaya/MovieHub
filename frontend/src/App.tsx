@@ -799,7 +799,13 @@ function SearchPage() {
 
       let onlinePromise: Promise<import("./types").DiscoverySearchResponse> | null = null;
       if (q.length >= 2) {
-        onlinePromise = api.discoverySearch(q, requestedType, requestedPage);
+        onlinePromise = api.discoverySearch(
+          q,
+          requestedType,
+          requestedPage,
+          params.get("min_rating") ? Number(params.get("min_rating")) : undefined,
+          params.get("min_rating_count") ? Number(params.get("min_rating_count")) : undefined
+        );
       } else if (hasFilters) {
         const discoverParams = new URLSearchParams({
           media_type: requestedType === "tv" ? "tv" : "movie",
@@ -811,6 +817,8 @@ function SearchPage() {
         if (selectedRegionCodes.length) discoverParams.set("region", selectedRegionCodes.join("|"));
         if (requestedMinYear) discoverParams.set("min_year", requestedMinYear);
         if (requestedMaxYear) discoverParams.set("max_year", requestedMaxYear);
+        if (params.get("min_rating")) discoverParams.set("min_imdb_rating", params.get("min_rating")!);
+        if (params.get("min_rating_count")) discoverParams.set("min_imdb_votes", params.get("min_rating_count")!);
         onlinePromise = api.discoveryDiscover(discoverParams);
       }
 
@@ -981,7 +989,13 @@ function SearchPage() {
     const requestedType = (searchParams.get("type") as "all" | "movie" | "tv" | null) ?? "all";
     const requestedSort = searchParams.get("sort") ?? "relevance";
     const request = q.length >= 2
-      ? api.discoverySearch(q, requestedType, nextPage)
+      ? api.discoverySearch(
+          q,
+          requestedType,
+          nextPage,
+          searchParams.get("min_rating") ? Number(searchParams.get("min_rating")) : undefined,
+          searchParams.get("min_rating_count") ? Number(searchParams.get("min_rating_count")) : undefined
+        )
       : api.discoveryDiscover(new URLSearchParams({
           media_type: requestedType === "tv" ? "tv" : "movie",
           page: String(nextPage),
@@ -994,7 +1008,9 @@ function SearchPage() {
           ...(searchParams.get("genre_ids") ? { with_genres: searchParams.get("genre_ids")!.split(/[|,]/).filter(Boolean).join(",") } : {}),
           ...(searchParams.get("region_codes") ? { region: searchParams.get("region_codes")! } : {}),
           ...(searchParams.get("min_year") ? { min_year: searchParams.get("min_year")! } : {}),
-          ...(searchParams.get("max_year") ? { max_year: searchParams.get("max_year")! } : {})
+          ...(searchParams.get("max_year") ? { max_year: searchParams.get("max_year")! } : {}),
+          ...(searchParams.get("min_rating") ? { min_imdb_rating: searchParams.get("min_rating")! } : {}),
+          ...(searchParams.get("min_rating_count") ? { min_imdb_votes: searchParams.get("min_rating_count")! } : {})
         }));
     setLoading(true);
     request.then((data) => {
@@ -1034,8 +1050,8 @@ function SearchPage() {
       <form className="search-panel" onSubmit={submit}>
         <label className="search-input"><span>⌕</span><input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="输入片名，例如：异形、蝙蝠侠…" /></label>
         <label>影视类型<select value={type} onChange={(e) => setType(e.target.value as "all" | "movie" | "tv")}><option value="all">全部（关键词搜索）</option><option value="movie">电影</option><option value="tv">剧集</option></select></label>
-        <label>最低 IMDb 评分（本地匹配）<select value={minRating} onChange={(e) => setMinRating(e.target.value)}><option value="">不限</option><option value="5">5.0+</option><option value="6">6.0+</option><option value="7">7.0+</option><option value="8">8.0+</option></select></label>
-        <label>最低 IMDb 投票数（本地匹配）<input type="number" min="0" max="10000000" value={minRatingCount} onChange={(e) => setMinRatingCount(e.target.value)} placeholder="不限" /></label>
+        <label>最低 IMDb 评分（全网 + 本地）<select value={minRating} onChange={(e) => setMinRating(e.target.value)}><option value="">不限</option><option value="5">5.0+</option><option value="6">6.0+</option><option value="7">7.0+</option><option value="8">8.0+</option></select></label>
+        <label>最低 IMDb 投票数（全网 + 本地）<input type="number" min="0" max="10000000" value={minRatingCount} onChange={(e) => setMinRatingCount(e.target.value)} placeholder="不限" /></label>
         <label>起始年份<input type="number" min="1870" max="2100" value={minYear} onChange={(e) => setMinYear(e.target.value)} placeholder="例如 2000" /></label>
         <label>结束年份<input type="number" min="1870" max="2100" value={maxYear} onChange={(e) => setMaxYear(e.target.value)} placeholder="例如 2026" /></label>
         <div className="search-filter">
@@ -1058,8 +1074,8 @@ function SearchPage() {
         </div>
         <button className="primary-button" type="submit">搜索 / 筛选 <span>→</span></button>
       </form>
-      <p className="search-hint">排序方式在结果栏右侧，切换后立即生效并同步到网址。类型和制作国家/地区支持直接勾选及关键词查找，无需按住 Ctrl。多个类型必须同时符合（AND）；关键词搜索按片名匹配，组合筛选请清空关键词后使用。IMDb 评分和投票数筛选仅作用于本地匹配记录；在线发现按 TMDB 目录分页，评分展示仍只使用 IMDb。{keyword.trim().length >= 2 && sortBy !== "relevance" ? "关键词搜索按当前已加载的结果排序；加载更多后会重新排列全部已加载结果。" : "无关键词的条件发现使用 TMDB 服务端排序。"}</p>
-      <div className="result-caption"><span>在线搜索结果 · {onlineTotal.toLocaleString()} 部 · 本地匹配 {total.toLocaleString()} 部 · 当前第 {onlinePage || 1} 页</span><label className="result-sort">排序方式<select aria-label="排序方式" value={sortBy} onChange={(e) => changeSort(e.target.value)}><option value="relevance">综合 / 相关度</option><option value="rating_desc">评分从高到低</option><option value="rating_asc">评分从低到高</option><option value="votes_desc">投票人数从多到少</option><option value="year_desc">上映 / 首播时间从新到旧</option></select></label></div>
+      <p className="search-hint">排序方式在结果栏右侧，切换后立即生效并同步到网址。类型和制作国家/地区支持直接勾选及关键词查找，无需按住 Ctrl。多个类型必须同时符合（AND）；关键词搜索按片名匹配，组合筛选请清空关键词后使用。IMDb 评分和投票人数筛选同时作用于全网结果与本地匹配记录；启用任一质量条件时，IMDb 评分或投票人数缺失的作品不通过筛选。{keyword.trim().length >= 2 && sortBy !== "relevance" ? "关键词搜索按当前已加载的结果排序；加载更多后会重新排列全部已加载结果。" : "无关键词的条件发现使用 TMDB 服务端排序。"}</p>
+      <div className="result-caption"><span>TMDB 目录 {onlineTotal.toLocaleString()} 部 · 已筛选展示 {onlineResults.length.toLocaleString()} 部 · 本地匹配 {total.toLocaleString()} 部 · 当前第 {onlinePage || 1} 页</span><label className="result-sort">排序方式<select aria-label="排序方式" value={sortBy} onChange={(e) => changeSort(e.target.value)}><option value="relevance">综合 / 相关度</option><option value="rating_desc">评分从高到低</option><option value="rating_asc">评分从低到高</option><option value="votes_desc">投票人数从多到少</option><option value="year_desc">上映 / 首播时间从新到旧</option></select></label></div>
       {onlineError && <div className="inline-error">{onlineError}</div>}
       {error && <div className="inline-error">{error}</div>}
       {onlineResults.length > 0 || localOnly.length > 0 ? (

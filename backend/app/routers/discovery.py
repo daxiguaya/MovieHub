@@ -113,6 +113,27 @@ def _attach_local_imdb_ratings(db: Session | None, items: list[dict]) -> list[di
     return items
 
 
+def _filter_by_imdb_quality(
+    items: list[dict],
+    min_rating: float | None,
+    min_votes: int | None,
+) -> list[dict]:
+    """Apply optional IMDb quality thresholds independently of local matching.
+
+    When either quality threshold is enabled, both IMDb fields must be known.
+    Missing IMDb ratings or vote counts are never treated as passing values.
+    """
+    if min_rating is None and min_votes is None:
+        return items
+    return [
+        item for item in items
+        if item.get("imdb_rating") is not None
+        and item.get("imdb_rating_count") is not None
+        and (min_rating is None or item["imdb_rating"] >= min_rating)
+        and (min_votes is None or item["imdb_rating_count"] >= min_votes)
+    ]
+
+
 async def _attach_imdb_ratings(db: Session | None, items: list[dict]) -> list[dict]:
     """Resolve TMDB identities to IMDb IDs, then query the complete local index."""
     _attach_local_imdb_ratings(db, items)
@@ -153,6 +174,8 @@ async def search_online(
     q: str = Query(..., min_length=2, max_length=100),
     media_type: Literal["all", "movie", "tv"] = Query("all"),
     page: int = Query(1, ge=1, le=500),
+    min_imdb_rating: float | None = Query(None, ge=0, le=10),
+    min_imdb_votes: int | None = Query(None, ge=0, le=10000000),
     language: str = Query("zh-CN", min_length=2, max_length=12),
     db: Session | None = Depends(get_optional_db),
 ) -> dict:
@@ -173,12 +196,15 @@ async def search_online(
             continue
         results.append(_normalize_result(item, kind))
     await _attach_imdb_ratings(db, results)
+    results = _filter_by_imdb_quality(results, min_imdb_rating, min_imdb_votes)
     return {
         "provider": "tmdb",
         "query": query,
         "page": page,
         "total_pages": min(int(payload.get("total_pages") or 0), 500),
         "total_results": int(payload.get("total_results") or 0),
+        "filtered_page_results": len(results),
+        "quality_filter_applied": min_imdb_rating is not None or min_imdb_votes is not None,
         "items": results,
         "attribution": "This product uses the TMDB API but is not endorsed or certified by TMDB.",
     }
@@ -226,6 +252,8 @@ async def discover_online(
     max_year: int | None = Query(None, ge=1870, le=2100),
     min_rating: float | None = Query(None, ge=0, le=10),
     min_votes: int = Query(100, ge=0, le=10000000),
+    min_imdb_rating: float | None = Query(None, ge=0, le=10),
+    min_imdb_votes: int | None = Query(None, ge=0, le=10000000),
     max_votes: int | None = Query(None, ge=0, le=10000000),
     sort_by: Literal["popularity.desc", "vote_average.desc", "vote_average.asc", "primary_release_date.desc", "first_air_date.desc", "vote_count.desc"] = Query("popularity.desc"),
     language: str = Query("zh-CN", min_length=2, max_length=12),
@@ -248,12 +276,15 @@ async def discover_online(
     payload = await tmdb_client.get_json(f"/discover/{media_type}", params, SEARCH_TTL)
     results = [_normalize_result(item, media_type) for item in payload.get("results", []) if isinstance(item.get("id"), int)]
     await _attach_imdb_ratings(db, results)
+    results = _filter_by_imdb_quality(results, min_imdb_rating, min_imdb_votes)
     return {
         "provider": "tmdb",
         "media_type": media_type,
         "page": page,
         "total_pages": min(int(payload.get("total_pages") or 0), 500),
         "total_results": int(payload.get("total_results") or 0),
+        "filtered_page_results": len(results),
+        "quality_filter_applied": min_imdb_rating is not None or min_imdb_votes is not None,
         "items": results,
         "attribution": "This product uses the TMDB API but is not endorsed or certified by TMDB.",
     }

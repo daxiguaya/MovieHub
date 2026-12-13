@@ -375,3 +375,65 @@ def test_detail_sanitizes_malformed_nested_imdb_id(monkeypatch):
     assert body["imdb_id"] is None
     assert body["external_ids"]["imdb_id"] is None
     assert rating_lookups == []
+
+
+
+def test_imdb_quality_filter_requires_known_rating_and_votes_when_enabled():
+    items = [
+        {"provider_id": 1, "imdb_rating": 8.2, "imdb_rating_count": 30000},
+        {"provider_id": 2, "imdb_rating": None, "imdb_rating_count": 90000},
+        {"provider_id": 3, "imdb_rating": 9.1, "imdb_rating_count": None},
+        {"provider_id": 4, "imdb_rating": 6.9, "imdb_rating_count": 90000},
+        {"provider_id": 5, "imdb_rating": 9.1, "imdb_rating_count": 24999},
+    ]
+
+    assert discovery._filter_by_imdb_quality(items, None, None) == items
+    assert [item["provider_id"] for item in discovery._filter_by_imdb_quality(items, 7.0, 25000)] == [1]
+    # Enabling only the vote threshold still rejects records with an unknown IMDb rating.
+    assert [item["provider_id"] for item in discovery._filter_by_imdb_quality(items, None, 25000)] == [1, 4]
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "params"),
+    [
+        ("/api/discovery/search", {"q": "Quality fixture", "min_imdb_rating": 7.0, "min_imdb_votes": 25000}),
+        ("/api/discovery/discover", {"media_type": "movie", "min_votes": 0, "min_imdb_rating": 7.0, "min_imdb_votes": 25000}),
+    ],
+)
+def test_online_endpoints_apply_imdb_quality_filter_without_local_match(monkeypatch, endpoint, params):
+    async def fake_get_json(path, query=None, ttl=900):
+        if path in ("/search/multi", "/discover/movie"):
+            return {
+                "page": 1,
+                "total_pages": 1,
+                "total_results": 3,
+                "results": [
+                    {"id": 101, "media_type": "movie", "title": "Pass", "release_date": "2020-01-01"},
+                    {"id": 102, "media_type": "movie", "title": "Missing rating", "release_date": "2020-01-01"},
+                    {"id": 103, "media_type": "movie", "title": "Too few votes", "release_date": "2020-01-01"},
+                ],
+            }
+        if path.endswith("/external_ids"):
+            provider_id = int(path.split("/")[-2])
+            return {"id": provider_id, "imdb_id": f"tt{provider_id:07d}"}
+        raise AssertionError(f"Unexpected TMDB endpoint: {path}")
+
+    monkeypatch.setattr(discovery.tmdb_client, "get_json", fake_get_json)
+    monkeypatch.setattr(
+        discovery,
+        "lookup_ratings",
+        lambda ids: {
+            "tt0000101": (8.2, 30000),
+            "tt0000103": (9.1, 12000),
+        },
+    )
+
+    with _client(monkeypatch) as client:
+        response = client.get(endpoint, params=params)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["provider_id"] for item in body["items"]] == [101]
+    assert body["total_results"] == 3
+    assert body["filtered_page_results"] == 1
+    assert body["quality_filter_applied"] is True

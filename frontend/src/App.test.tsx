@@ -201,7 +201,7 @@ describe("MovieHub frontend workflows", () => {
       throw new Error("Unexpected request: " + url);
     });
     const { container } = render(
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={["/search?search=测试"]}>
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={["/search?search=自动补页测试"]}>
         <App />
       </MemoryRouter>
     );

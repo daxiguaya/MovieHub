@@ -282,7 +282,7 @@ def _resolve_all(
 
 
 
-def refresh_mapping_cache_batch(token: str, ratings_index: Path, cache_path: Path, *, min_rating: float = 7.0, min_votes: int = 25000, batch_size: int = 100, now: datetime | None = None) -> dict[str, int]:
+def refresh_mapping_cache_batch(token: str, ratings_index: Path, cache_path: Path, *, min_rating: float = min(CHART_MIN_IMDB_RATING.values()), min_votes: int = MIN_IMDB_VOTES, batch_size: int = 100, now: datetime | None = None) -> dict[str, int]:
     """Refresh the oldest cached mappings in a bounded daily batch."""
     if batch_size < 1:
         raise ValueError("mapping cache refresh batch_size must be positive")
@@ -370,7 +370,6 @@ def build_candidates(
     basics_path: Path | None = None,
     max_pages: int = 20,
     min_tmdb_votes: int = 1000,
-    min_rating: float = min(CHART_MIN_IMDB_RATING.values()),
     min_imdb_votes: int = MIN_IMDB_VOTES,
     previous_dir: Path | None = None,
     refresh_basics: bool = False,
@@ -384,7 +383,7 @@ def build_candidates(
     source_cache = output_dir.parent / ".source-cache"
     basics_path = basics_path or _download_basics(source_cache / "title.basics.tsv.gz", refresh=refresh_basics)
 
-    ratings = _load_eligible_ratings(ratings_index, min_rating, min_imdb_votes)
+    ratings = _load_eligible_ratings(ratings_index, min(CHART_MIN_IMDB_RATING.values()), min_imdb_votes)
     basics = _load_basics(basics_path, set(ratings))
     eligible_ids = {
         imdb_id for imdb_id, basic in basics.items()
@@ -659,10 +658,6 @@ def main() -> int:
     parser.add_argument("--basics", type=Path, help="Existing official title.basics.tsv.gz; downloaded if omitted")
     parser.add_argument("--max-pages", type=int, default=20, help="Deprecated; retained for compatibility")
     parser.add_argument("--min-tmdb-votes", type=int, default=1000, help="Deprecated; retained for compatibility")
-    parser.add_argument(
-        "--min-rating", type=float, default=min(CHART_MIN_IMDB_RATING.values()),
-        help="Lowest IMDb rating used to build the shared candidate universe",
-    )
     parser.add_argument("--min-imdb-votes", type=int, default=MIN_IMDB_VOTES)
     parser.add_argument("--previous-dir", type=Path)
     parser.add_argument("--refresh-basics", action="store_true", help="Refresh the official IMDb title.basics dataset before generating candidates")
@@ -674,7 +669,7 @@ def main() -> int:
         args.output_dir, args.snapshot_date, token=token,
         ratings_index=args.ratings_index, basics_path=args.basics,
         max_pages=args.max_pages, min_tmdb_votes=args.min_tmdb_votes,
-        min_rating=args.min_rating, min_imdb_votes=args.min_imdb_votes,
+        min_imdb_votes=args.min_imdb_votes,
         previous_dir=args.previous_dir, refresh_basics=args.refresh_basics,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))

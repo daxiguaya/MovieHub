@@ -481,15 +481,15 @@ def build_candidates(
             if imdb_id in conflicts:
                 continue
             genre_ids = tmdb.get("genre_ids") or []
-            rating, votes = ratings[imdb_id]
-            if rating < CHART_MIN_IMDB_RATING[slug]:
-                rejected["below_rating"] += 1
-                continue
             if 99 in genre_ids:
                 rejected["tmdb_documentary"] += 1
                 continue
             if genre_id not in genre_ids:
                 rejected["not_in_tmdb_genre"] += 1
+                continue
+            rating, votes = ratings[imdb_id]
+            if rating < CHART_MIN_IMDB_RATING[slug]:
+                rejected["below_rating"] += 1
                 continue
             basic = basics[imdb_id]
             year = basic.get("startYear") or ""

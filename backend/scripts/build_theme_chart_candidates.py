@@ -370,7 +370,6 @@ def build_candidates(
     basics_path: Path | None = None,
     max_pages: int = 20,
     min_tmdb_votes: int = 1000,
-    min_imdb_votes: int = MIN_IMDB_VOTES,
     previous_dir: Path | None = None,
     refresh_basics: bool = False,
 ) -> dict[str, Any]:
@@ -383,7 +382,7 @@ def build_candidates(
     source_cache = output_dir.parent / ".source-cache"
     basics_path = basics_path or _download_basics(source_cache / "title.basics.tsv.gz", refresh=refresh_basics)
 
-    ratings = _load_eligible_ratings(ratings_index, min(CHART_MIN_IMDB_RATING.values()), min_imdb_votes)
+    ratings = _load_eligible_ratings(ratings_index, min(CHART_MIN_IMDB_RATING.values()), MIN_IMDB_VOTES)
     basics = _load_basics(basics_path, set(ratings))
     eligible_ids = {
         imdb_id for imdb_id, basic in basics.items()
@@ -561,7 +560,7 @@ def build_candidates(
                 "tmdb_genres": TMDB_GENRES,
                 "imdb_title_type": "movie",
                 "minimum_imdb_rating_by_chart": CHART_MIN_IMDB_RATING,
-                "minimum_imdb_votes": min_imdb_votes,
+                "minimum_imdb_votes": MIN_IMDB_VOTES,
                 "exclude_documentary": "IMDb genres contains Documentary OR TMDB genre ID 99",
                 "adult_titles": "retained and marked using IMDb isAdult",
                 "match": "IMDb ID exact match through TMDB /find; exactly one movie result required",
@@ -658,7 +657,6 @@ def main() -> int:
     parser.add_argument("--basics", type=Path, help="Existing official title.basics.tsv.gz; downloaded if omitted")
     parser.add_argument("--max-pages", type=int, default=20, help="Deprecated; retained for compatibility")
     parser.add_argument("--min-tmdb-votes", type=int, default=1000, help="Deprecated; retained for compatibility")
-    parser.add_argument("--min-imdb-votes", type=int, default=MIN_IMDB_VOTES)
     parser.add_argument("--previous-dir", type=Path)
     parser.add_argument("--refresh-basics", action="store_true", help="Refresh the official IMDb title.basics dataset before generating candidates")
     args = parser.parse_args()
@@ -669,7 +667,7 @@ def main() -> int:
         args.output_dir, args.snapshot_date, token=token,
         ratings_index=args.ratings_index, basics_path=args.basics,
         max_pages=args.max_pages, min_tmdb_votes=args.min_tmdb_votes,
-        min_imdb_votes=args.min_imdb_votes,
+
         previous_dir=args.previous_dir, refresh_basics=args.refresh_basics,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -100,6 +100,36 @@ def _make_snapshot(root):
     return report
 
 
+def test_publication_gate_uses_per_chart_rating_floors(tmp_path):
+    root = tmp_path / "2027-01-01"
+    _make_snapshot(root)
+
+    horror_path = root / "horror.csv"
+    with horror_path.open("r", encoding="utf-8", newline="") as source:
+        horror_rows = list(csv.DictReader(source))
+    horror_rows[0]["imdb_rating"] = "6.0"
+    with horror_path.open("w", encoding="utf-8", newline="") as target:
+        writer = csv.DictWriter(target, fieldnames=horror_rows[0].keys())
+        writer.writeheader()
+        writer.writerows(horror_rows)
+    assert len(publisher._read_csv(horror_path, "horror")) == 20
+
+    thriller_path = root / "thriller.csv"
+    with thriller_path.open("r", encoding="utf-8", newline="") as source:
+        thriller_rows = list(csv.DictReader(source))
+    thriller_rows[0]["imdb_rating"] = "6.4"
+    with thriller_path.open("w", encoding="utf-8", newline="") as target:
+        writer = csv.DictWriter(target, fieldnames=thriller_rows[0].keys())
+        writer.writeheader()
+        writer.writerows(thriller_rows)
+    try:
+        publisher._read_csv(thriller_path, "thriller")
+    except publisher.QualityGateError as exc:
+        assert "IMDb eligibility" in str(exc)
+    else:
+        raise AssertionError("6.4-rated Thriller must fail the publication gate")
+
+
 def test_quality_gate_blocks_modified_artifact(tmp_path):
     root = tmp_path / "2027-01-01"
     _make_snapshot(root)

@@ -369,7 +369,6 @@ def run_theme_chart_candidates(config: dict, state: dict, today: date) -> dict:
         ratings_index=index_database_path(),
         max_pages=int(config["theme_charts_max_pages"]),
         min_tmdb_votes=int(config["theme_charts_min_tmdb_votes"]),
-        min_imdb_votes=MIN_IMDB_VOTES,
         previous_dir=previous_dir if previous_dir and previous_dir.is_dir() else None,
         refresh_basics=bool(config["theme_charts_refresh_basics"]),
     )

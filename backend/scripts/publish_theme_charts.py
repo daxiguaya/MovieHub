@@ -77,7 +77,12 @@ def _read_csv(path: Path, slug: str) -> list[dict[str, str]]:
     return rows
 
 
-def validate_candidate_snapshot(snapshot_dir: Path, snapshot_date: str) -> tuple[dict[str, Any], dict[str, list[dict[str, str]]]]:
+def validate_candidate_snapshot(
+    snapshot_dir: Path,
+    snapshot_date: str,
+    *,
+    allow_count_change_for_date: str | None = None,
+) -> tuple[dict[str, Any], dict[str, list[dict[str, str]]]]:
     report_path = snapshot_dir / "review-report.json"
     if not report_path.is_file():
         raise QualityGateError("Missing review-report.json")
@@ -168,6 +173,7 @@ def validate_candidate_snapshot(snapshot_dir: Path, snapshot_date: str) -> tuple
     audit_by_id = {str(record["imdb_id"]): record for record in audit_records}
     charts: dict[str, list[dict[str, str]]] = {}
     quality = report.get("quality") or {}
+    count_change_exception_charts: list[str] = []
     for slug in CHARTS:
         rows = _read_csv(snapshot_dir / f"{slug}.csv", slug)
         csv_ids = {row["imdb_id"] for row in rows}
@@ -191,7 +197,9 @@ def validate_candidate_snapshot(snapshot_dir: Path, snapshot_date: str) -> tuple
             raise QualityGateError(f"{slug} reports duplicate TMDB IDs")
         warnings = chart_quality.get("warnings") or []
         if "candidate_count_changed_by_more_than_50_percent" in warnings:
-            raise QualityGateError(f"{slug} candidate count changed by more than 50%")
+            if allow_count_change_for_date != snapshot_date:
+                raise QualityGateError(f"{slug} candidate count changed by more than 50%")
+            count_change_exception_charts.append(slug)
         sort_keys = [
             (-float(row["imdb_rating"]), -int(row["imdb_votes"]), row["title"].casefold())
             for row in rows
@@ -208,13 +216,29 @@ def validate_candidate_snapshot(snapshot_dir: Path, snapshot_date: str) -> tuple
     return report, charts
 
 
-def publish_candidates(snapshot_dir: Path, snapshot_date: str) -> dict[str, Any]:
-    """Publish only after strict artifact, audit, and quality checks pass."""
+def publish_candidates(
+    snapshot_dir: Path,
+    snapshot_date: str,
+    *,
+    allow_count_change_for_date: str | None = None,
+) -> dict[str, Any]:
+    """Publish after strict checks; count-change exceptions require a matching explicit date."""
     try:
-        report, charts = validate_candidate_snapshot(snapshot_dir, snapshot_date)
+        report, charts = validate_candidate_snapshot(
+            snapshot_dir,
+            snapshot_date,
+            allow_count_change_for_date=allow_count_change_for_date,
+        )
     except (QualityGateError, KeyError, TypeError, ValueError, AttributeError) as exc:
         return {"status": "blocked", "reason": str(exc), "published": False}
 
+    quality = report.get("quality") or {}
+    count_change_exception_charts = [
+        slug for slug in CHARTS
+        if allow_count_change_for_date == snapshot_date
+        and "candidate_count_changed_by_more_than_50_percent"
+        in ((quality.get(slug) or {}).get("warnings") or [])
+    ]
     counts = {slug: len(rows) for slug, rows in charts.items()}
     imported = theme_chart_service.import_snapshot(
         snapshot_dir, snapshot_date,
@@ -269,6 +293,8 @@ def publish_candidates(snapshot_dir: Path, snapshot_date: str) -> dict[str, Any]
             "unmatched_mapping_max_ratio": MAX_UNMATCHED_MAPPING_RATIO,
             "conflicting_mapping_max_ratio": MAX_CONFLICTING_MAPPING_RATIO,
             "count_change_max_ratio": 0.5,
+            "count_change_exception_date": snapshot_date if count_change_exception_charts else None,
+            "count_change_exception_charts": count_change_exception_charts,
         },
         "latest_snapshots": latest,
     }

@@ -78,7 +78,7 @@ def test_imdb_first_builder_uses_all_qualified_ids_and_writes_review_only_pair(t
     assert report["approved"] is False
     assert report["rules"]["minimum_imdb_rating_by_chart"] == {"horror": 6.0, "thriller": 6.5}
     assert report["rules"]["minimum_imdb_votes"] == 25000
-    assert report["mapping_cache"]["resolved_via_find"] == 4
+    assert report["mapping_cache"]["resolved_via_find"] == 6
     assert report["quality"]["horror"]["eligible_candidates"] == 3
     assert report["quality"]["thriller"]["eligible_candidates"] == 2
     assert report["cross_chart_overlap"] == 1

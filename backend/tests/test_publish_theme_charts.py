@@ -100,6 +100,17 @@ def _make_snapshot(root):
     return report
 
 
+def _add_count_change_warning(root, *slugs):
+    report_path = root / "review-report.json"
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    for slug in slugs:
+        report["quality"][slug]["warnings"].append(
+            "candidate_count_changed_by_more_than_50_percent"
+        )
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
+
+
 def test_publication_gate_uses_per_chart_rating_floors(tmp_path):
     root = tmp_path / "2027-01-01"
     _make_snapshot(root)
@@ -197,6 +208,108 @@ def test_automatic_publisher_imports_both_charts_atomically(tmp_path, monkeypatc
     assert result["counts"] == {"horror-high": 20, "thriller-high": 20}
     assert len(calls) == 1
     assert calls[0][2] == {"horror-high": 20, "thriller-high": 20}
+
+
+def test_count_change_warning_requires_matching_explicit_date(tmp_path):
+    root = tmp_path / "2027-01-01"
+    _make_snapshot(root)
+    _add_count_change_warning(root, "horror")
+
+    for approval_date in (None, "2027-01-02"):
+        try:
+            publisher.validate_candidate_snapshot(
+                root,
+                "2027-01-01",
+                allow_count_change_for_date=approval_date,
+            )
+        except publisher.QualityGateError as exc:
+            assert "candidate count changed by more than 50%" in str(exc)
+        else:
+            raise AssertionError("count-change warning must require an exact date approval")
+
+    report, charts = publisher.validate_candidate_snapshot(
+        root,
+        "2027-01-01",
+        allow_count_change_for_date="2027-01-01",
+    )
+    assert report["snapshot_date"] == "2027-01-01"
+    assert len(charts["horror"]) == 20
+
+
+def test_count_change_exception_does_not_bypass_artifact_checksum(tmp_path):
+    root = tmp_path / "2027-01-01"
+    _make_snapshot(root)
+    _add_count_change_warning(root, "horror")
+    with (root / "horror.csv").open("a", encoding="utf-8") as target:
+        target.write("\\n")
+
+    try:
+        publisher.validate_candidate_snapshot(
+            root,
+            "2027-01-01",
+            allow_count_change_for_date="2027-01-01",
+        )
+    except publisher.QualityGateError as exc:
+        assert "checksum" in str(exc)
+    else:
+        raise AssertionError("date approval must not bypass artifact checksums")
+
+
+def test_count_change_exception_does_not_bypass_duplicate_gate(tmp_path):
+    root = tmp_path / "2027-01-01"
+    _make_snapshot(root)
+    report = _add_count_change_warning(root, "horror")
+    report["quality"]["horror"]["duplicate_imdb_ids"] = 1
+    (root / "review-report.json").write_text(
+        json.dumps(report, indent=2), encoding="utf-8"
+    )
+
+    try:
+        publisher.validate_candidate_snapshot(
+            root,
+            "2027-01-01",
+            allow_count_change_for_date="2027-01-01",
+        )
+    except publisher.QualityGateError as exc:
+        assert "duplicate IMDb IDs" in str(exc)
+    else:
+        raise AssertionError("date approval must not bypass duplicate-ID checks")
+
+
+def test_manual_publication_records_count_change_exception(tmp_path, monkeypatch):
+    root = tmp_path / "2027-01-01"
+    _make_snapshot(root)
+    _add_count_change_warning(root, "horror", "thriller")
+    monkeypatch.setattr(
+        publisher.theme_chart_service,
+        "import_snapshot",
+        lambda *args, **kwargs: {"horror-high": 20, "thriller-high": 20},
+    )
+
+    class FakeConnection:
+        def execute(self, _sql, params):
+            return type("Result", (), {
+                "fetchone": lambda self: {
+                    "snapshot_date": "2027-01-01",
+                    "member_count": 20,
+                }
+            })()
+
+    @contextmanager
+    def fake_connect():
+        yield FakeConnection()
+
+    monkeypatch.setattr(publisher.theme_chart_service, "_connect", fake_connect)
+    result = publisher.publish_candidates(
+        root,
+        "2027-01-01",
+        allow_count_change_for_date="2027-01-01",
+    )
+
+    assert result["status"] == "published"
+    assert result["quality_gate"]["count_change_max_ratio"] == 0.5
+    assert result["quality_gate"]["count_change_exception_date"] == "2027-01-01"
+    assert result["quality_gate"]["count_change_exception_charts"] == ["horror", "thriller"]
 
 
 def test_failed_post_publish_verification_removes_new_snapshot_and_restores_old_head(tmp_path, monkeypatch):

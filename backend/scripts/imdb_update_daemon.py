@@ -21,6 +21,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from app.database import get_db_path
+from app.services.theme_chart_rules import CHART_MIN_IMDB_RATING, MIN_IMDB_VOTES
 from scripts.import_imdb_ratings import IMDB_RATINGS_URL, import_imdb_ratings
 from scripts.import_imdb_rating_index import import_imdb_rating_index
 from scripts.build_theme_chart_candidates import build_candidates, refresh_mapping_cache_batch, MAPPING_CACHE_NAME
@@ -368,8 +369,8 @@ def run_theme_chart_candidates(config: dict, state: dict, today: date) -> dict:
         ratings_index=index_database_path(),
         max_pages=int(config["theme_charts_max_pages"]),
         min_tmdb_votes=int(config["theme_charts_min_tmdb_votes"]),
-        min_rating=7.0,
-        min_imdb_votes=25000,
+        min_rating=min(CHART_MIN_IMDB_RATING.values()),
+        min_imdb_votes=MIN_IMDB_VOTES,
         previous_dir=previous_dir if previous_dir and previous_dir.is_dir() else None,
         refresh_basics=bool(config["theme_charts_refresh_basics"]),
     )
@@ -405,8 +406,8 @@ def run_theme_chart_mapping_cache_refresh(config: dict, state: dict, today: date
         settings.tmdb_api_read_token,
         index_database_path(),
         source_cache / MAPPING_CACHE_NAME,
-        min_rating=7.0,
-        min_votes=25000,
+        min_rating=min(CHART_MIN_IMDB_RATING.values()),
+        min_votes=MIN_IMDB_VOTES,
         batch_size=int(config["theme_charts_mapping_refresh_batch_size"]),
     )
     state["last_theme_mapping_refresh_date"] = today.isoformat()

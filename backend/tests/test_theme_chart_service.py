@@ -1,6 +1,8 @@
 """Tests for the isolated IMDb theme chart snapshot store."""
 import csv
 
+import pytest
+
 from app.services import theme_chart_service as service
 
 
@@ -33,6 +35,18 @@ def _row(imdb_id, tmdb_id, title, year, genre_id, rating=7.5, votes=30000):
         "tmdb_release_date": f"{year}-01-01",
         "tmdb_genre_ids": f"[{genre_id}]",
     }
+
+
+def test_import_enforces_chart_specific_rating_and_shared_vote_thresholds():
+    horror_at_floor = _row("tt0000001", 101, "Horror floor", 2001, 27, 6.0, 25000)
+    thriller_at_floor = _row("tt0000002", 102, "Thriller floor", 2002, 53, 6.5, 25000)
+    assert service._validate_row(horror_at_floor, "horror")["imdb_rating_snapshot"] == 6.0
+    assert service._validate_row(thriller_at_floor, "thriller")["imdb_rating_snapshot"] == 6.5
+
+    with pytest.raises(ValueError, match="IMDb threshold"):
+        service._validate_row(_row("tt0000003", 103, "Low thriller", 2003, 53, 6.4, 25000), "thriller")
+    with pytest.raises(ValueError, match="IMDb threshold"):
+        service._validate_row(_row("tt0000004", 104, "Low votes", 2004, 27, 6.0, 24999), "horror")
 
 
 def test_imported_theme_charts_use_current_local_imdb_ratings(tmp_path, monkeypatch):

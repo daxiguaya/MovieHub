@@ -35,7 +35,9 @@ def test_imdb_first_builder_uses_all_qualified_ids_and_writes_review_only_pair(t
         ("tt0000004", 8.8, 90000),
         ("tt0000005", 9.0, 100000),
         ("tt0000006", 8.0, 40000),
-        ("tt0000007", 6.9, 90000),
+        ("tt0000007", 5.9, 90000),
+        ("tt0000008", 6.2, 50000),
+        ("tt0000009", 6.4, 50000),
     ])
     basics_path = tmp_path / "title.basics.tsv.gz"
     _basics_file(basics_path, [
@@ -46,12 +48,16 @@ def test_imdb_first_builder_uses_all_qualified_ids_and_writes_review_only_pair(t
         ("tt0000005", "movie", "IMDb Doc", "2005", "0", "Documentary"),
         ("tt0000006", "tvSeries", "Not Movie", "2006", "0", "Horror"),
         ("tt0000007", "movie", "Below Rating", "2007", "0", "Horror"),
+        ("tt0000008", "movie", "Lower Rated Horror", "2008", "0", "Horror"),
+        ("tt0000009", "movie", "Below Thriller Threshold", "2009", "0", "Thriller"),
     ])
     matches = {
         "tt0000001": (101, {"id": 101, "genre_ids": [27], "title": "Horror A"}),
         "tt0000002": (102, {"id": 102, "genre_ids": [53], "title": "Thriller B"}),
         "tt0000003": (103, {"id": 103, "genre_ids": [27, 53], "title": "Both C"}),
         "tt0000004": (104, {"id": 104, "genre_ids": [27, 99], "title": "TMDB Doc"}),
+        "tt0000008": (108, {"id": 108, "genre_ids": [27], "title": "Lower Rated Horror"}),
+        "tt0000009": (109, {"id": 109, "genre_ids": [53], "title": "Below Thriller Threshold"}),
     }
     calls = []
 
@@ -68,12 +74,12 @@ def test_imdb_first_builder_uses_all_qualified_ids_and_writes_review_only_pair(t
         ratings_index=ratings_path, basics_path=basics_path,
     )
 
-    assert set(calls) == {"tt0000001", "tt0000002", "tt0000003", "tt0000004"}
+    assert set(calls) == {"tt0000001", "tt0000002", "tt0000003", "tt0000004", "tt0000008", "tt0000009"}
     assert report["approved"] is False
-    assert report["rules"]["minimum_imdb_rating"] == 7.0
+    assert report["rules"]["minimum_imdb_rating_by_chart"] == {"horror": 6.0, "thriller": 6.5}
     assert report["rules"]["minimum_imdb_votes"] == 25000
     assert report["mapping_cache"]["resolved_via_find"] == 4
-    assert report["quality"]["horror"]["eligible_candidates"] == 2
+    assert report["quality"]["horror"]["eligible_candidates"] == 3
     assert report["quality"]["thriller"]["eligible_candidates"] == 2
     assert report["cross_chart_overlap"] == 1
     assert report["eligibility_audit"]["imdb_documentary"] == 1
@@ -83,21 +89,57 @@ def test_imdb_first_builder_uses_all_qualified_ids_and_writes_review_only_pair(t
     assert (output / "DIFF.md").is_file()
     assert (output / "audit.jsonl").is_file()
     audit_rows = [json.loads(line) for line in (output / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert len(audit_rows) == 6
+    assert len(audit_rows) == 8
     assert {row["imdb_id"] for row in audit_rows} == {
-        "tt0000001", "tt0000002", "tt0000003", "tt0000004", "tt0000005", "tt0000006"
+        "tt0000001", "tt0000002", "tt0000003", "tt0000004",
+        "tt0000005", "tt0000006", "tt0000008", "tt0000009"
     }
     assert {row["imdb_id"]: row["decision"] for row in audit_rows}["tt0000006"] == "not_movie"
     saved_report = json.loads((output / "review-report.json").read_text())
     assert saved_report["approved"] is False
-    assert saved_report["audit"]["records"] == 6
+    assert saved_report["audit"]["records"] == 8
     assert "audit.jsonl" in saved_report["artifacts_sha256"]
 
     with (output / "horror.csv").open(encoding="utf-8", newline="") as handle:
         horror = list(csv.DictReader(handle))
-    assert [row["imdb_id"] for row in horror] == ["tt0000003", "tt0000001"]
+    assert [row["imdb_id"] for row in horror] == ["tt0000003", "tt0000001", "tt0000008"]
     assert horror[0]["isAdult"] == "1"
-    assert {row["imdb_id"] for row in horror} == {"tt0000001", "tt0000003"}
+    assert {row["imdb_id"] for row in horror} == {"tt0000001", "tt0000003", "tt0000008"}
+
+
+def test_chart_specific_rating_thresholds_are_applied_independently(tmp_path, monkeypatch):
+    ratings_path = tmp_path / "ratings.sqlite3"
+    _ratings_db(ratings_path, [
+        ("tt0000001", 6.0, 25000),
+        ("tt0000002", 6.4, 25000),
+        ("tt0000003", 6.5, 25000),
+    ])
+    basics_path = tmp_path / "title.basics.tsv.gz"
+    _basics_file(basics_path, [
+        ("tt0000001", "movie", "Horror at 6.0", "2001", "0", "Horror"),
+        ("tt0000002", "movie", "Thriller at 6.4", "2002", "0", "Thriller"),
+        ("tt0000003", "movie", "Thriller at 6.5", "2003", "0", "Thriller"),
+    ])
+    resolved = {
+        "tt0000001": (101, {"id": 101, "genre_ids": [27], "title": "Horror at 6.0"}),
+        "tt0000002": (102, {"id": 102, "genre_ids": [53], "title": "Thriller at 6.4"}),
+        "tt0000003": (103, {"id": 103, "genre_ids": [53], "title": "Thriller at 6.5"}),
+    }
+    monkeypatch.setattr(builder, "_resolve_all", lambda *args, **kwargs: (resolved, {
+        "cache_hits": 0, "resolved_via_find": 3, "unmatched_or_ambiguous": 0
+    }))
+    output = tmp_path / "out"
+    report = builder.build_candidates(
+        output, "2026-12-01", token="token",
+        ratings_index=ratings_path, basics_path=basics_path,
+    )
+    with (output / "horror.csv").open(encoding="utf-8", newline="") as handle:
+        horror_ids = {row["imdb_id"] for row in csv.DictReader(handle)}
+    with (output / "thriller.csv").open(encoding="utf-8", newline="") as handle:
+        thriller_ids = {row["imdb_id"] for row in csv.DictReader(handle)}
+    assert horror_ids == {"tt0000001"}
+    assert thriller_ids == {"tt0000003"}
+    assert report["quality"]["thriller"]["rejected"]["below_rating"] == 1
 
 
 def test_exact_tmdb_find_requires_exactly_one_movie_result(monkeypatch):

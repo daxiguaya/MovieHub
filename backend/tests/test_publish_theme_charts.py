@@ -241,7 +241,7 @@ def test_count_change_exception_does_not_bypass_artifact_checksum(tmp_path):
     _make_snapshot(root)
     _add_count_change_warning(root, "horror")
     with (root / "horror.csv").open("a", encoding="utf-8") as target:
-        target.write("\\n")
+        target.write("\n")
 
     try:
         publisher.validate_candidate_snapshot(

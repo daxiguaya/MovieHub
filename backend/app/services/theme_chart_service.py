@@ -138,7 +138,7 @@ def _validate_row(row: dict[str, str], slug: str) -> dict[str, Any]:
         raise ValueError(f"Non-movie title in {slug}: {imdb_id}")
     rating = float(row["imdb_rating"])
     votes = int(row["imdb_votes"])
-    if rating < CHART_MIN_IMDB_RATING[slug] or votes < MIN_IMDB_VOTES:
+    if rating < CHART_MIN_IMDB_RATING[slug.split("-", 1)[0]] or votes < MIN_IMDB_VOTES:
         raise ValueError(f"IMDb threshold failed in {slug}: {imdb_id}")
     genre_ids = _parse_genre_ids(row.get("tmdb_genre_ids", ""))
     required_genre = CHARTS[slug]["genre_id"]

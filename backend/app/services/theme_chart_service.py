@@ -18,6 +18,7 @@ from typing import Any
 from app.config import settings
 from app.database import get_db_path
 from app.services.imdb_rating_index import lookup_ratings
+from app.services.theme_chart_rules import CHART_MIN_IMDB_RATING, MIN_IMDB_VOTES
 
 LOG = logging.getLogger("moviehub.theme_charts")
 
@@ -26,7 +27,7 @@ CHARTS = {
     "thriller-high": {"title": "惊悚片高分榜", "genre_id": 53, "filename": "thriller.csv"},
 }
 INITIAL_SNAPSHOT_DATE = "2026-12-02"
-RULES_VERSION = "imdb-tmdb-audit-v1"
+RULES_VERSION = "imdb-tmdb-audit-v2"
 IMDB_ID_RE = re.compile(r"tt[0-9]{7,12}")
 _LOCK = threading.RLock()
 
@@ -137,7 +138,7 @@ def _validate_row(row: dict[str, str], slug: str) -> dict[str, Any]:
         raise ValueError(f"Non-movie title in {slug}: {imdb_id}")
     rating = float(row["imdb_rating"])
     votes = int(row["imdb_votes"])
-    if rating < 7.0 or votes < 25000:
+    if rating < CHART_MIN_IMDB_RATING[slug.split("-", 1)[0]] or votes < MIN_IMDB_VOTES:
         raise ValueError(f"IMDb threshold failed in {slug}: {imdb_id}")
     genre_ids = _parse_genre_ids(row.get("tmdb_genre_ids", ""))
     required_genre = CHARTS[slug]["genre_id"]

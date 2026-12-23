@@ -14,8 +14,9 @@ The two charts may share titles. They are independent of the Douban chart-import
 A title must satisfy all of the following:
 
 - IMDb `titleType == movie`
-- IMDb rating at least 7.0
-- IMDb vote count at least 25,000
+- IMDb Horror chart: rating at least 6.0
+- IMDb Thriller chart: rating at least 6.5
+- Both charts: IMDb vote count at least 25,000
 - The corresponding TMDB genre ID is present
 - Documentary is excluded if either IMDb genres include Documentary or TMDB genre ID 99 is present
 
@@ -79,7 +80,7 @@ For an existing NAS configuration, preserve the daily settings and add these mon
 - `theme_charts_auto_publish` defaults to `false`: candidate artifacts remain private for manual review unless automatic publication is explicitly enabled in the mounted runtime config. The checked-in example explicitly sets it to `true`; do not assume that template value is active on the NAS.
 - The Basics download is written to a temporary `.part` file, checked for the required TSV columns and full gzip/CRC integrity, and atomically replaces the previous cache only after validation. A failed download leaves the previous cache intact and the monthly run fails/retries rather than silently using stale metadata.
 
-For Horror (TMDB genre 27) and Thriller (genre 53), IMDb defines the candidate universe: the builder first reads every row in the private local IMDb ratings index meeting rating >= 7.0 and votes >= 25,000, then scans the freshly downloaded official `title.basics.tsv.gz` for those IMDb IDs. Only `titleType == movie` entries are retained, and IMDb Documentary titles are excluded. IMDb Horror/Thriller genre tags are not required, because IMDb and TMDB genre taxonomies differ.
+For Horror (TMDB genre 27) and Thriller (genre 53), IMDb defines the candidate universe: the builder first reads every row in the private local IMDb ratings index meeting the lowest chart threshold (rating >= 6.0 and votes >= 25,000), then scans the freshly downloaded official `title.basics.tsv.gz` for those IMDb IDs. After genre classification, Horror candidates must meet rating >= 6.0 and Thriller candidates must meet rating >= 6.5. Both retain the shared 25,000-vote minimum. Only `titleType == movie` entries are retained, and IMDb Documentary titles are excluded. IMDb Horror/Thriller genre tags are not required, because IMDb and TMDB genre taxonomies differ.
 
 Each remaining IMDb ID is resolved with TMDB `/find/{imdb_id}?external_source=imdb_id`. A mapping is accepted only when TMDB returns exactly one movie result; zero or multiple results are excluded. TMDB genre IDs classify the final charts, and TMDB Documentary (genre 99) is excluded. One title may appear in both charts. IMDb `isAdult=true` titles remain eligible and are marked in the CSV. Ordering is IMDb rating descending, vote count descending, then IMDb title ascending. No title fuzzy matching or TMDB Discover prefilter is used.
 
@@ -114,7 +115,7 @@ docker compose run --rm --no-deps moviehub python -m scripts.import_theme_charts
   --approved
 ```
 
-The manual importer verifies the approval flag, snapshot date, and both CSV checksums before validating the required columns, IMDb IDs, movie type, rating/vote thresholds, and genre membership. Both charts are imported atomically; a failure leaves the previous live snapshots intact. This manual path is only needed when automatic publication is disabled.
+The manual importer verifies the approval flag, snapshot date, and both CSV checksums before validating the required columns, IMDb IDs, movie type, chart-specific rating thresholds (Horror >= 6.0; Thriller >= 6.5), the shared 25,000-vote minimum, and genre membership. Both charts are imported atomically; a failure leaves the previous live snapshots intact. This manual path is only needed when automatic publication is disabled.
 
 ## API
 

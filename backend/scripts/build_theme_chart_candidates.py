@@ -23,6 +23,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from app.services.theme_chart_rules import CHART_MIN_IMDB_RATING, MIN_IMDB_VOTES
+
 from app.config import settings
 
 TMDB_API = "https://api.themoviedb.org/3"
@@ -368,8 +370,8 @@ def build_candidates(
     basics_path: Path | None = None,
     max_pages: int = 20,
     min_tmdb_votes: int = 1000,
-    min_rating: float = 7.0,
-    min_imdb_votes: int = 25000,
+    min_rating: float = min(CHART_MIN_IMDB_RATING.values()),
+    min_imdb_votes: int = MIN_IMDB_VOTES,
     previous_dir: Path | None = None,
     refresh_basics: bool = False,
 ) -> dict[str, Any]:
@@ -447,11 +449,16 @@ def build_candidates(
             if 99 in genre_ids:
                 audit["decision"] = "tmdb_documentary"
             else:
-                if 27 in genre_ids:
+                if 27 in genre_ids and rating >= CHART_MIN_IMDB_RATING["horror"]:
                     audit["included_in"].append("horror")
-                if 53 in genre_ids:
+                if 53 in genre_ids and rating >= CHART_MIN_IMDB_RATING["thriller"]:
                     audit["included_in"].append("thriller")
-                audit["decision"] = "included" if audit["included_in"] else "not_in_target_genre"
+                if audit["included_in"]:
+                    audit["decision"] = "included"
+                elif any(genre_id in genre_ids for genre_id in TMDB_GENRES.values()):
+                    audit["decision"] = "below_chart_rating_threshold"
+                else:
+                    audit["decision"] = "not_in_target_genre"
         audit_rows.append(audit)
 
     audit_reason_counts: dict[str, int] = {}
@@ -466,6 +473,7 @@ def build_candidates(
         # Keep global eligibility/mapping exclusions out of per-chart counts:
         # repeating them under both charts makes the report look double-counted.
         rejected = {
+            "below_rating": 0,
             "tmdb_documentary": 0,
             "not_in_tmdb_genre": 0,
         }
@@ -473,6 +481,10 @@ def build_candidates(
             if imdb_id in conflicts:
                 continue
             genre_ids = tmdb.get("genre_ids") or []
+            rating, votes = ratings[imdb_id]
+            if rating < CHART_MIN_IMDB_RATING[slug]:
+                rejected["below_rating"] += 1
+                continue
             if 99 in genre_ids:
                 rejected["tmdb_documentary"] += 1
                 continue
@@ -480,7 +492,6 @@ def build_candidates(
                 rejected["not_in_tmdb_genre"] += 1
                 continue
             basic = basics[imdb_id]
-            rating, votes = ratings[imdb_id]
             year = basic.get("startYear") or ""
             rows.append({
                 "imdb_id": imdb_id,
@@ -550,7 +561,7 @@ def build_candidates(
             "rules": {
                 "tmdb_genres": TMDB_GENRES,
                 "imdb_title_type": "movie",
-                "minimum_imdb_rating": min_rating,
+                "minimum_imdb_rating_by_chart": CHART_MIN_IMDB_RATING,
                 "minimum_imdb_votes": min_imdb_votes,
                 "exclude_documentary": "IMDb genres contains Documentary OR TMDB genre ID 99",
                 "adult_titles": "retained and marked using IMDb isAdult",
@@ -648,8 +659,11 @@ def main() -> int:
     parser.add_argument("--basics", type=Path, help="Existing official title.basics.tsv.gz; downloaded if omitted")
     parser.add_argument("--max-pages", type=int, default=20, help="Deprecated; retained for compatibility")
     parser.add_argument("--min-tmdb-votes", type=int, default=1000, help="Deprecated; retained for compatibility")
-    parser.add_argument("--min-rating", type=float, default=7.0)
-    parser.add_argument("--min-imdb-votes", type=int, default=25000)
+    parser.add_argument(
+        "--min-rating", type=float, default=min(CHART_MIN_IMDB_RATING.values()),
+        help="Lowest IMDb rating used to build the shared candidate universe",
+    )
+    parser.add_argument("--min-imdb-votes", type=int, default=MIN_IMDB_VOTES)
     parser.add_argument("--previous-dir", type=Path)
     parser.add_argument("--refresh-basics", action="store_true", help="Refresh the official IMDb title.basics dataset before generating candidates")
     args = parser.parse_args()

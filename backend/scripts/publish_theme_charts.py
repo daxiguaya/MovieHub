@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services import theme_chart_service
+from app.services.theme_chart_rules import CHART_MIN_IMDB_RATING, MIN_IMDB_VOTES
 
 MIN_CHART_CANDIDATES = 20
 MAX_CHART_CANDIDATES = 2000
@@ -65,7 +66,7 @@ def _read_csv(path: Path, slug: str) -> list[dict[str, str]]:
         if tmdb_id < 1 or tmdb_id in tmdb_ids:
             raise QualityGateError(f"{path.name} has invalid or duplicate TMDB ID: {tmdb_id}")
         tmdb_ids.add(tmdb_id)
-        if rating < 7.0 or votes < 25000 or row["titleType"] != "movie":
+        if rating < CHART_MIN_IMDB_RATING[slug] or votes < MIN_IMDB_VOTES or row["titleType"] != "movie":
             raise QualityGateError(f"{path.name} violates IMDb eligibility for {imdb_id}")
         if not isinstance(genre_ids, list) or CHARTS[slug] not in genre_ids or 99 in genre_ids:
             raise QualityGateError(f"{path.name} violates TMDB genre eligibility for {imdb_id}")

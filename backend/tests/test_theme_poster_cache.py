@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import json
 import os
 import time
-from pathlib import Path
 
 import pytest
 
@@ -15,14 +15,21 @@ def make_service(tmp_path):
     return service
 
 
-def test_theme_poster_cache_saves_and_reads_by_tmdb_id(tmp_path):
+def test_theme_poster_cache_saves_image_and_source_metadata(tmp_path):
     service = make_service(tmp_path)
 
-    path = service.save_poster(550, b"\xff\xd8\xffposter", "image/jpeg")
+    path = service.save_poster(
+        550, b"\xff\xd8\xffposter", "image/jpeg", "/poster-v1.jpg"
+    )
 
     cached = service.get_cached_poster(550)
     assert cached == (path, "image/jpeg")
-    assert open(path, "rb").read() == b"\xff\xd8\xffposter"
+    with open(path, "rb") as handle:
+        assert handle.read() == b"\xff\xd8\xffposter"
+    metadata = service.get_metadata(550)
+    assert metadata["poster_path"] == "/poster-v1.jpg"
+    assert isinstance(metadata["checked_at"], int)
+    assert service.needs_refresh_check(550) is False
 
 
 def test_theme_poster_cache_rejects_invalid_ids_and_payloads(tmp_path):
@@ -35,28 +42,50 @@ def test_theme_poster_cache_rejects_invalid_ids_and_payloads(tmp_path):
         service.save_poster(550, b"", "image/jpeg")
     with pytest.raises(ValueError):
         service.save_poster(550, b"poster", "text/html")
+    with pytest.raises(ValueError):
+        service.mark_checked(550, "https://evil.example/poster.jpg")
 
 
-def test_theme_poster_cache_removes_expired_files(tmp_path):
+def test_theme_poster_cache_never_expires_or_evicts_files(tmp_path):
     service = make_service(tmp_path)
-    path = service.save_poster(550, b"poster", "image/jpeg")
-    old = time.time() - module.CACHE_TTL_SECONDS - 60
+    path = service.save_poster(550, b"poster", "image/jpeg", "/poster.jpg")
+    old = time.time() - 365 * 24 * 60 * 60
     os.utime(path, (old, old))
 
-    assert service.clear_expired_cache() == 1
-    assert service.get_cached_poster(550) is None
+    assert service.clear_expired_cache() == 0
+    assert service.get_cached_poster(550) == (path, "image/jpeg")
 
 
-def test_theme_poster_cache_enforces_file_count_limit(tmp_path, monkeypatch):
+def test_theme_poster_cache_refresh_check_is_due_after_seven_days(tmp_path):
     service = make_service(tmp_path)
-    monkeypatch.setattr(module, "MAX_CACHE_FILES", 2)
+    service.save_poster(550, b"poster", "image/jpeg", "/poster.jpg")
+    metadata = service.get_metadata(550)
+    checked_at = metadata["checked_at"]
 
-    service.save_poster(1, b"one", "image/jpeg")
-    time.sleep(0.01)
-    service.save_poster(2, b"two", "image/jpeg")
-    time.sleep(0.01)
-    service.save_poster(3, b"three", "image/jpeg")
+    assert service.needs_refresh_check(
+        550, checked_at + module.POSTER_CHECK_INTERVAL_SECONDS - 1
+    ) is False
+    assert service.needs_refresh_check(
+        550, checked_at + module.POSTER_CHECK_INTERVAL_SECONDS
+    ) is True
 
-    assert service.get_cached_poster(1) is None
-    assert service.get_cached_poster(2) is not None
-    assert service.get_cached_poster(3) is not None
+
+def test_legacy_theme_poster_without_metadata_is_checked_once(tmp_path):
+    service = make_service(tmp_path)
+    service.cache_dir.mkdir(parents=True)
+    legacy = service.cache_dir / "550.jpg"
+    legacy.write_bytes(b"legacy-poster")
+
+    assert service.get_cached_poster(550) == (str(legacy), "image/jpeg")
+    assert service.needs_refresh_check(550) is True
+
+
+def test_replacing_theme_poster_removes_old_image_extension(tmp_path):
+    service = make_service(tmp_path)
+    old_path = service.save_poster(550, b"old", "image/jpeg", "/old.jpg")
+    new_path = service.save_poster(550, b"new", "image/png", "/new.png")
+
+    assert old_path != new_path
+    assert not os.path.exists(old_path)
+    assert service.get_cached_poster(550) == (new_path, "image/png")
+    assert service.get_metadata(550)["poster_path"] == "/new.png"

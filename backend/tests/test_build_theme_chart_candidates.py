@@ -462,13 +462,13 @@ def test_candidate_builder_uses_database_membership_sets_as_previous_baseline(tm
         output, "2027-01-01", token="token",
         ratings_index=ratings_path, basics_path=basics_path,
         previous_ids={
-            "horror": {"tt0000001", "tt0000009"},
+            "horror": {"tt0000001", "tt0000008", "tt0000009"},
             "thriller": {"tt0000002"},
         },
     )
 
     assert report["quality"]["horror"]["added_since_previous"] == 0
-    assert report["quality"]["horror"]["removed_since_previous"] == 1
+    assert report["quality"]["horror"]["removed_since_previous"] == 2
     assert report["quality"]["thriller"]["added_since_previous"] == 0
     assert report["quality"]["thriller"]["removed_since_previous"] == 0
     assert "candidate_count_changed_by_more_than_50_percent" in report["quality"]["horror"]["warnings"]

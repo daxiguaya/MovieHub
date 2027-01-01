@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
@@ -109,10 +110,7 @@ async def _refresh_cached_poster(tmdb_id: int) -> None:
         )
         if current is not None:
             due = int(current["checked_at"]) + POSTER_CHECK_INTERVAL_SECONDS
-            if int(asyncio.get_running_loop().time()) < 0:  # pragma: no cover
-                return
             # Use wall-clock time because checked_at is persisted across restarts.
-            import time
             if int(time.time()) < due:
                 return
 

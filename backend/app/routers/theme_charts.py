@@ -118,6 +118,7 @@ async def _refresh_cached_poster(tmdb_id: int) -> None:
             f"/movie/{tmdb_id}",
             {"language": "zh-CN", "append_to_response": "credits,external_ids"},
             DETAIL_TTL,
+            max_cache_age_seconds=0,
         )
         if not isinstance(detail, dict) or detail.get("id") != tmdb_id:
             return

@@ -99,3 +99,71 @@ def test_theme_chart_api_rejects_unknown_chart(monkeypatch):
         response = client.get("/api/theme-charts/not-a-chart")
 
     assert response.status_code == 404
+
+
+def test_cached_theme_poster_refreshes_when_tmdb_poster_path_changes(tmp_path, monkeypatch):
+    import asyncio
+    import json
+    import time
+
+    cache = theme_charts.theme_poster_cache_service.__class__()
+    cache.cache_dir = tmp_path / "theme-posters"
+    old_file = cache.save_poster(550, b"old-poster", "image/jpeg", "/old.jpg")
+    metadata_path = cache.cache_dir / "550.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    metadata["checked_at"] = int(time.time()) - 8 * 24 * 60 * 60
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+    monkeypatch.setattr(theme_charts, "theme_poster_cache_service", cache)
+
+    async def fake_tmdb_detail(endpoint, params=None, ttl=900, include_overview=False, max_cache_age_seconds=None):
+        assert endpoint == "/movie/550"
+        return {"id": 550, "poster_path": "/new.jpg"}
+
+    async def fake_download(url):
+        assert url == "https://image.tmdb.org/t/p/w342/new.jpg"
+        return b"new-poster", "image/jpeg"
+
+    monkeypatch.setattr(theme_charts.tmdb_client, "get_json", fake_tmdb_detail)
+    monkeypatch.setattr(theme_charts, "_download_poster_image", fake_download)
+    monkeypatch.setattr(theme_charts.theme_chart_service, "save_movie_detail", lambda *args: True)
+
+    asyncio.run(theme_charts._refresh_cached_poster(550))
+
+    cached = cache.get_cached_poster(550)
+    assert cached is not None
+    assert cached[0] == old_file
+    with open(cached[0], "rb") as handle:
+        assert handle.read() == b"new-poster"
+    assert cache.get_metadata(550)["poster_path"] == "/new.jpg"
+
+
+def test_cached_theme_poster_keeps_image_when_tmdb_path_is_unchanged(tmp_path, monkeypatch):
+    import asyncio
+    import time
+
+    cache = theme_charts.theme_poster_cache_service.__class__()
+    cache.cache_dir = tmp_path / "theme-posters"
+    path = cache.save_poster(551, b"existing-poster", "image/jpeg", "/same.jpg")
+    metadata_path = cache.cache_dir / "551.json"
+    metadata = cache.get_metadata(551)
+    metadata["checked_at"] = int(time.time()) - 8 * 24 * 60 * 60
+    import json
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+    monkeypatch.setattr(theme_charts, "theme_poster_cache_service", cache)
+
+    async def fake_tmdb_detail(endpoint, params=None, ttl=900, include_overview=False, max_cache_age_seconds=None):
+        return {"id": 551, "poster_path": "/same.jpg"}
+
+    async def unexpected_download(url):
+        raise AssertionError("unchanged poster_path must not trigger a download")
+
+    monkeypatch.setattr(theme_charts.tmdb_client, "get_json", fake_tmdb_detail)
+    monkeypatch.setattr(theme_charts, "_download_poster_image", unexpected_download)
+    monkeypatch.setattr(theme_charts.theme_chart_service, "save_movie_detail", lambda *args: True)
+
+    asyncio.run(theme_charts._refresh_cached_poster(551))
+
+    assert cache.get_cached_poster(551) == (path, "image/jpeg")
+    with open(path, "rb") as handle:
+        assert handle.read() == b"existing-poster"
+    assert cache.get_metadata(551)["checked_at"] > metadata["checked_at"]

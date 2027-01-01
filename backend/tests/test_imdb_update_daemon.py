@@ -348,6 +348,15 @@ def test_monthly_theme_candidate_runner_only_generates_review_artifacts(tmp_path
     monkeypatch.setattr(updater.settings, "tmdb_api_read_token", "test-token")
     monkeypatch.setattr(updater, "index_database_path", lambda: tmp_path / "imdb-ratings.sqlite3")
     monkeypatch.setattr(updater, "write_state", lambda state: None)
+    monkeypatch.setattr(
+        updater.theme_chart_service,
+        "get_latest_snapshot_members",
+        lambda: {
+            "snapshot_date": "2026-12-23",
+            "counts": {"horror": 638, "thriller": 1163},
+            "members": {"horror": {"tt0000001"}, "thriller": {"tt0000002"}},
+        },
+    )
     initial_snapshot = tmp_path / "discovery" / "theme-charts" / "2026-12-02"
     initial_snapshot.mkdir(parents=True)
     (initial_snapshot / "horror.csv").write_text("imdb_id\\ntt0000001\\n", encoding="utf-8")
@@ -371,11 +380,18 @@ def test_monthly_theme_candidate_runner_only_generates_review_artifacts(tmp_path
     )
 
     assert result["approved"] is False
+    assert result["comparison_baseline"] == {
+        "snapshot_date": "2026-12-23",
+        "counts": {"horror": 638, "thriller": 1163},
+        "source": "published_theme_chart_database",
+    }
     assert len(calls) == 1
     assert calls[0][0] == tmp_path / "discovery" / "theme-chart-candidates" / "2027-01-01"
     assert calls[0][1] == "2027-01-01"
     assert calls[0][2]["max_pages"] == 12
-    assert calls[0][2]["previous_dir"] == initial_snapshot
+    assert calls[0][2]["previous_ids"] == {
+        "horror": {"tt0000001"}, "thriller": {"tt0000002"}
+    }
     assert calls[0][2]["refresh_basics"] is True
     assert state["last_theme_candidate_month"] == "2027-01"
     assert state["last_theme_candidate_date"] == "2027-01-01"
@@ -436,6 +452,15 @@ def test_monthly_theme_candidate_runner_automatically_publishes_when_enabled(tmp
     monkeypatch.setattr(updater.settings, "tmdb_api_read_token", "test-token")
     monkeypatch.setattr(updater, "index_database_path", lambda: tmp_path / "imdb-ratings.sqlite3")
     monkeypatch.setattr(updater, "write_state", lambda state: None)
+    monkeypatch.setattr(
+        updater.theme_chart_service,
+        "get_latest_snapshot_members",
+        lambda: {
+            "snapshot_date": "2026-12-23",
+            "counts": {"horror": 638, "thriller": 1163},
+            "members": {"horror": {"tt0000001"}, "thriller": {"tt0000002"}},
+        },
+    )
     calls = []
 
     def fake_build(output_dir, snapshot_date, **kwargs):
@@ -473,6 +498,15 @@ def test_monthly_theme_candidates_compare_against_last_published_not_blocked_can
     monkeypatch.setattr(updater.settings, "tmdb_api_read_token", "test-token")
     monkeypatch.setattr(updater, "index_database_path", lambda: tmp_path / "imdb-ratings.sqlite3")
     monkeypatch.setattr(updater, "write_state", lambda state: None)
+    monkeypatch.setattr(
+        updater.theme_chart_service,
+        "get_latest_snapshot_members",
+        lambda: {
+            "snapshot_date": "2026-12-23",
+            "counts": {"horror": 638, "thriller": 1163},
+            "members": {"horror": {"tt0000001"}, "thriller": {"tt0000002"}},
+        },
+    )
     published = tmp_path / "discovery" / "theme-chart-candidates" / "2026-12-01"
     published.mkdir(parents=True)
     blocked_previous = tmp_path / "discovery" / "theme-chart-candidates" / "2027-01-01"
@@ -480,7 +514,7 @@ def test_monthly_theme_candidates_compare_against_last_published_not_blocked_can
     calls = []
 
     def fake_build(output_dir, snapshot_date, **kwargs):
-        calls.append(kwargs["previous_dir"])
+        calls.append(kwargs["previous_ids"])
         return {"approved": False, "quality": {}}
 
     monkeypatch.setattr(updater, "build_candidates", fake_build)
@@ -500,7 +534,9 @@ def test_monthly_theme_candidates_compare_against_last_published_not_blocked_can
         date(2027, 2, 1),
     )
 
-    assert calls == [published]
+    assert calls == [{
+        "horror": {"tt0000001"}, "thriller": {"tt0000002"}
+    }]
     assert state["last_theme_published_date"] == "2026-12-01"
 
 

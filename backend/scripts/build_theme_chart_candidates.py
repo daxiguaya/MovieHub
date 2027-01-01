@@ -371,6 +371,7 @@ def build_candidates(
     max_pages: int = 20,
     min_tmdb_votes: int = 1000,
     previous_dir: Path | None = None,
+    previous_ids: dict[str, set[str]] | None = None,
     refresh_basics: bool = False,
 ) -> dict[str, Any]:
     # Legacy Discover options remain accepted for mounted-config/CLI compatibility,
@@ -378,6 +379,14 @@ def build_candidates(
     if max_pages < 1 or max_pages > 500 or min_tmdb_votes < 0:
         raise ValueError("legacy TMDB discovery options are out of range")
     date.fromisoformat(snapshot_date)
+    if previous_ids is not None:
+        if set(previous_ids) != set(TMDB_GENRES):
+            raise ValueError(
+                "previous_ids must contain exactly the horror and thriller chart sets"
+            )
+        previous_ids = {
+            slug: set(ids) for slug, ids in previous_ids.items()
+        }
     output_dir.mkdir(parents=True, exist_ok=True)
     source_cache = output_dir.parent / ".source-cache"
     basics_path = basics_path or _download_basics(source_cache / "title.basics.tsv.gz", refresh=refresh_basics)
@@ -509,15 +518,20 @@ def build_candidates(
         rows.sort(key=lambda row: (-float(row["imdb_rating"]), -int(row["imdb_votes"]), row["title"].casefold()))
         charts[slug] = rows
         filename = "horror.csv" if slug == "horror" else "thriller.csv"
-        previous_ids = _read_previous(previous_dir, filename)
+        chart_previous_ids = (
+            previous_ids[slug]
+            if previous_ids is not None
+            else _read_previous(previous_dir, filename)
+        )
+        has_previous = previous_ids is not None or previous_dir is not None
         current_ids = {row["imdb_id"] for row in rows}
-        prior_count = len(previous_ids) if previous_dir else None
+        prior_count = len(chart_previous_ids) if has_previous else None
         warnings = []
         if len(rows) < 20:
             warnings.append("candidate_count_below_20")
         if len(rows) > 2000:
             warnings.append("candidate_count_above_2000")
-        if prior_count and abs(len(rows) - prior_count) / prior_count > 0.5:
+        if prior_count is not None and prior_count > 0 and abs(len(rows) - prior_count) / prior_count > 0.5:
             warnings.append("candidate_count_changed_by_more_than_50_percent")
         tmdb_ids = [row["tmdb_id"] for row in rows]
         quality[slug] = {
@@ -529,8 +543,8 @@ def build_candidates(
             "rejected": rejected,
             "duplicate_imdb_ids": len(rows) - len(current_ids),
             "duplicate_tmdb_ids": len(tmdb_ids) - len(set(tmdb_ids)),
-            "added_since_previous": len(current_ids - previous_ids) if previous_dir else None,
-            "removed_since_previous": len(previous_ids - current_ids) if previous_dir else None,
+            "added_since_previous": len(current_ids - chart_previous_ids) if has_previous else None,
+            "removed_since_previous": len(chart_previous_ids - current_ids) if has_previous else None,
             "warnings": warnings,
         }
 
@@ -611,7 +625,7 @@ def build_candidates(
                 f"- Eligible: {item['eligible_candidates']}",
                 f"- Rejected: {json.dumps(item['rejected'], ensure_ascii=False)}",
             ])
-            if previous_dir:
+            if previous_ids is not None or previous_dir:
                 lines.append(f"- Added / removed vs previous: {item['added_since_previous']} / {item['removed_since_previous']}")
             lines.append("")
         lines.extend([

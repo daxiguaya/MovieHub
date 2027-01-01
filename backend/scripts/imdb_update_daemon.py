@@ -21,6 +21,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from app.database import get_db_path
+from app.services import theme_chart_service
 from app.services.theme_chart_rules import CHART_MIN_IMDB_RATING, MIN_IMDB_VOTES
 from scripts.import_imdb_ratings import IMDB_RATINGS_URL, import_imdb_ratings
 from scripts.import_imdb_rating_index import import_imdb_rating_index
@@ -348,20 +349,10 @@ def run_theme_chart_candidates(config: dict, state: dict, today: date) -> dict:
         raise RuntimeError("TMDB_API_READ_TOKEN is required for monthly theme chart generation")
     output_dir = Path(settings.data_dir) / "discovery" / "theme-chart-candidates" / today.isoformat()
     candidate_root = Path(settings.data_dir) / "discovery" / "theme-chart-candidates"
-    previous_dir = None
-    # Compare against the last successfully published pair, never a blocked
-    # candidate from the previous month. The initial reviewed snapshot is the
-    # baseline until the first automatic publication succeeds.
-    published_date = state.get("last_theme_published_date")
-    if published_date:
-        published_candidates = candidate_root / str(published_date)
-        if published_candidates.is_dir():
-            previous_dir = published_candidates
-    if previous_dir is None:
-        initial_snapshot = (
-            Path(settings.data_dir) / "discovery" / "theme-charts" / "2026-12-02"
-        )
-        previous_dir = initial_snapshot if initial_snapshot.is_dir() else None
+    # The published SQLite snapshots are authoritative. The JSON state and
+    # candidate CSV archive can lag behind manual imports, so neither may select
+    # the comparison baseline. Fail closed if the live pair is absent/inconsistent.
+    baseline = theme_chart_service.get_latest_snapshot_members()
     result = build_candidates(
         output_dir,
         today.isoformat(),
@@ -369,9 +360,14 @@ def run_theme_chart_candidates(config: dict, state: dict, today: date) -> dict:
         ratings_index=index_database_path(),
         max_pages=int(config["theme_charts_max_pages"]),
         min_tmdb_votes=int(config["theme_charts_min_tmdb_votes"]),
-        previous_dir=previous_dir if previous_dir and previous_dir.is_dir() else None,
+        previous_ids=baseline["members"],
         refresh_basics=bool(config["theme_charts_refresh_basics"]),
     )
+    result["comparison_baseline"] = {
+        "snapshot_date": baseline["snapshot_date"],
+        "counts": baseline["counts"],
+        "source": "published_theme_chart_database",
+    }
     if config.get("theme_charts_auto_publish", False):
         publish_result = publish_candidates(output_dir, today.isoformat())
         result["automatic_publish"] = publish_result

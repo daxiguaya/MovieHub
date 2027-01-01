@@ -909,4 +909,56 @@ describe("MovieHub frontend workflows", () => {
   });
 
 
+  it("uses the persistent poster endpoint for complete theme charts", async () => {
+    installFetchMock((url) => {
+      if (url === "/api/config") return { xiaoyaSearchUrlTemplate: "" };
+      if (url.startsWith("/api/theme-charts/horror-high?")) {
+        return {
+          provider: "tmdb",
+          chart: {
+            slug: "horror-high",
+            title: "恐怖片高分榜",
+            snapshot_date: "2027-01-01",
+            membership_policy: "monthly_snapshot",
+            rating_source: "IMDb"
+          },
+          page: 1,
+          page_size: 24,
+          total_pages: 1,
+          total_results: 1,
+          items: [{
+            provider: "tmdb",
+            provider_id: 12345,
+            media_type: "movie",
+            title: "缓存测试海报",
+            original_title: "Poster Cache Test",
+            year: 2024,
+            rating: 7.8,
+            rating_count: 1200,
+            poster_path: "/poster-cache-test.jpg",
+            backdrop_path: null,
+            genre_ids: [27],
+            imdb_id: "tt1234567",
+            imdb_rating: 8.1,
+            imdb_rating_count: 30000,
+            rank: 1,
+            is_adult: false
+          }],
+          attribution: "TMDB"
+        };
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={["/discover/horror-high"]}>
+        <App />
+      </MemoryRouter>
+    );
+
+    const poster = await screen.findByRole("img", { name: "缓存测试海报" });
+    expect(poster).toHaveAttribute("src", "/api/theme-charts/12345/poster");
+    expect(poster).not.toHaveAttribute("src", "https://image.tmdb.org/t/p/w342/poster-cache-test.jpg");
+  });
+
 });

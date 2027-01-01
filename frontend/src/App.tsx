@@ -340,7 +340,7 @@ function DiscoveryListPage() {
       {error && <div className="inline-error">{error}</div>}
       {items.length > 0 ? (
         <>
-          <div className="movie-grid">{items.map((item) => <ExternalMovieCard key={item.media_type + ":" + item.provider_id} item={item} />)}</div>
+          <div className="movie-grid">{items.map((item) => <ExternalMovieCard key={item.media_type + ":" + item.provider_id} item={item} useThemePosterCache />)}</div>
           {page < totalPages && <button className="secondary-button load-more" onClick={() => void load(page + 1, true)} disabled={loading}>{loading ? "正在加载…" : "加载下一页"}</button>}
         </>
       ) : loading ? <Loading /> : <EmptyState title="暂时没有符合条件的作品" detail="请稍后再试。" />}
@@ -525,9 +525,13 @@ function MovieCard({ movie, rank, localMatch = false, sourceRating, sourceLabel 
 }
 
 
-function ExternalMovieCard({ item, localMovie }: { item: DiscoveryItem; localMovie?: Movie }) {
+function ExternalMovieCard({ item, localMovie, useThemePosterCache = false }: { item: DiscoveryItem; localMovie?: Movie; useThemePosterCache?: boolean }) {
   const [failed, setFailed] = useState(false);
-  const poster = item.poster_path ? "https://image.tmdb.org/t/p/w342" + item.poster_path : "";
+  const poster = item.poster_path
+    ? useThemePosterCache
+      ? appPath("api/theme-charts/" + item.provider_id + "/poster")
+      : "https://image.tmdb.org/t/p/w342" + item.poster_path
+    : "";
   return (
     <article className="movie-card">
       <Link className="movie-poster" to={"/tmdb/" + item.media_type + "/" + item.provider_id}>

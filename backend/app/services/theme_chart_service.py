@@ -257,6 +257,89 @@ def import_snapshot(snapshot_dir: Path, snapshot_date: str, *, expected_counts: 
     return {slug: len(rows) for slug, rows in prepared.items()}
 
 
+
+
+def get_latest_snapshot_members() -> dict[str, Any]:
+    """Return the latest complete published chart pair from the authoritative DB.
+
+    This deliberately opens SQLite read-only and never initializes or repairs the
+    database: an absent, partial, or inconsistent publication must stop candidate
+    generation rather than silently falling back to an old CSV baseline.
+    """
+    path = _database_path()
+    if not path.is_file():
+        raise FileNotFoundError(f"Theme chart database not found: {path}")
+
+    connection = sqlite3.connect(
+        path.as_uri() + "?mode=ro", uri=True, timeout=10
+    )
+    connection.row_factory = sqlite3.Row
+    try:
+        tables = {
+            str(row["name"])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        required_tables = {"theme_chart_snapshots", "theme_chart_items"}
+        if not required_tables.issubset(tables):
+            raise RuntimeError(
+                "Theme chart database is missing required snapshot tables"
+            )
+
+        snapshots: dict[str, tuple[str, int]] = {}
+        members: dict[str, set[str]] = {}
+        for slug in CHARTS:
+            snapshot = connection.execute(
+                """SELECT snapshot_date, member_count
+                   FROM theme_chart_snapshots
+                   WHERE chart_slug=?
+                   ORDER BY snapshot_date DESC LIMIT 1""",
+                (slug,),
+            ).fetchone()
+            if snapshot is None:
+                raise RuntimeError(f"No published theme chart snapshot for {slug}")
+
+            snapshot_date = str(snapshot["snapshot_date"])
+            declared_count = int(snapshot["member_count"])
+            ids = {
+                str(row["imdb_id"])
+                for row in connection.execute(
+                    """SELECT imdb_id FROM theme_chart_items
+                       WHERE snapshot_date=? AND chart_slug=?""",
+                    (snapshot_date, slug),
+                )
+            }
+            if declared_count < 1 or len(ids) != declared_count:
+                raise RuntimeError(
+                    f"Published theme chart is inconsistent for {slug}: "
+                    f"declared={declared_count}, actual={len(ids)}"
+                )
+            key = slug.split("-", 1)[0]
+            snapshots[key] = (snapshot_date, declared_count)
+            members[key] = ids
+
+        dates = {snapshot_date for snapshot_date, _ in snapshots.values()}
+        if len(dates) != 1:
+            raise RuntimeError(
+                "Published Horror/Thriller snapshots are not a matched pair: "
+                + ", ".join(
+                    f"{slug}={snapshot_date}"
+                    for slug, (snapshot_date, _) in snapshots.items()
+                )
+            )
+        snapshot_date = next(iter(dates))
+        return {
+            "snapshot_date": snapshot_date,
+            "counts": {
+                slug: count for slug, (_, count) in snapshots.items()
+            },
+            "members": members,
+        }
+    finally:
+        connection.close()
+
+
 def ensure_initialized() -> None:
     with _LOCK:
         with _connect() as connection:

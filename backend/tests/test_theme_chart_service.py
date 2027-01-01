@@ -168,3 +168,65 @@ def test_monthly_snapshot_refreshes_details_and_prunes_removed_members(tmp_path,
     assert service.get_movie_detail(102) is None  # retained member, but monthly refresh required
     assert service.get_movie_detail(103) is None  # new member gets lazy-loaded on demand
     assert service.get_page("horror-high")["items"][0]["provider_id"] == 103
+
+
+
+def test_latest_snapshot_members_returns_authoritative_matched_pair(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "_database_path", lambda: tmp_path / "theme-charts.sqlite3")
+    source = tmp_path / "source"
+    source.mkdir()
+    _write_csv(source / "horror.csv", [
+        _row("tt0000001", 101, "Alpha", 2001, 27),
+        _row("tt0000002", 102, "Beta", 2002, 27),
+    ])
+    _write_csv(source / "thriller.csv", [
+        _row("tt0000003", 103, "Gamma", 2003, 53),
+    ])
+    service.import_snapshot(source, "2026-12-23")
+
+    result = service.get_latest_snapshot_members()
+
+    assert result == {
+        "snapshot_date": "2026-12-23",
+        "counts": {"horror": 2, "thriller": 1},
+        "members": {
+            "horror": {"tt0000001", "tt0000002"},
+            "thriller": {"tt0000003"},
+        },
+    }
+
+
+def test_latest_snapshot_members_rejects_mismatched_chart_dates(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "_database_path", lambda: tmp_path / "theme-charts.sqlite3")
+    source = tmp_path / "source"
+    source.mkdir()
+    _write_csv(source / "horror.csv", [_row("tt0000001", 101, "Alpha", 2001, 27)])
+    _write_csv(source / "thriller.csv", [_row("tt0000002", 102, "Beta", 2002, 53)])
+    service.import_snapshot(source, "2026-12-23")
+
+    # Simulate an incomplete/incorrectly advanced chart head.
+    with service._connect() as connection:
+        connection.execute(
+            "UPDATE theme_chart_snapshots SET snapshot_date=? WHERE chart_slug=?",
+            ("2026-12-24", "thriller-high"),
+        )
+
+    with pytest.raises(RuntimeError, match="not a matched pair"):
+        service.get_latest_snapshot_members()
+
+
+def test_latest_snapshot_members_rejects_declared_count_mismatch(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "_database_path", lambda: tmp_path / "theme-charts.sqlite3")
+    source = tmp_path / "source"
+    source.mkdir()
+    _write_csv(source / "horror.csv", [_row("tt0000001", 101, "Alpha", 2001, 27)])
+    _write_csv(source / "thriller.csv", [_row("tt0000002", 102, "Beta", 2002, 53)])
+    service.import_snapshot(source, "2026-12-23")
+    with service._connect() as connection:
+        connection.execute(
+            "UPDATE theme_chart_snapshots SET member_count=member_count+1 WHERE chart_slug=?",
+            ("horror-high",),
+        )
+
+    with pytest.raises(RuntimeError, match="inconsistent for horror-high"):
+        service.get_latest_snapshot_members()

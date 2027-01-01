@@ -115,7 +115,7 @@ def test_cached_theme_poster_refreshes_when_tmdb_poster_path_changes(tmp_path, m
     metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
     monkeypatch.setattr(theme_charts, "theme_poster_cache_service", cache)
 
-    async def fake_tmdb_detail(endpoint, params=None, ttl=900, include_overview=False):
+    async def fake_tmdb_detail(endpoint, params=None, ttl=900, include_overview=False, max_cache_age_seconds=None):
         assert endpoint == "/movie/550"
         return {"id": 550, "poster_path": "/new.jpg"}
 
@@ -151,7 +151,7 @@ def test_cached_theme_poster_keeps_image_when_tmdb_path_is_unchanged(tmp_path, m
     metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
     monkeypatch.setattr(theme_charts, "theme_poster_cache_service", cache)
 
-    async def fake_tmdb_detail(endpoint, params=None, ttl=900, include_overview=False):
+    async def fake_tmdb_detail(endpoint, params=None, ttl=900, include_overview=False, max_cache_age_seconds=None):
         return {"id": 551, "poster_path": "/same.jpg"}
 
     async def unexpected_download(url):

@@ -88,3 +88,33 @@ def test_replacing_theme_poster_removes_old_image_extension(tmp_path):
     assert not os.path.exists(old_path)
     assert service.get_cached_poster(550) == (new_path, "image/png")
     assert service.get_metadata(550)["poster_path"] == "/new.png"
+
+
+def test_theme_poster_cache_detects_and_saves_webp_without_mimetype_database(tmp_path):
+    service = make_service(tmp_path)
+    webp = b"RIFF\x3c\x00\x00\x00WEBPVP8 " + b"poster"
+
+    path = service.save_poster(551, webp, "image/webp", "/poster.webp")
+
+    assert path.endswith("551.webp")
+    assert service.get_cached_poster(551) == (path, "image/webp")
+    assert open(path, "rb").read() == webp
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "expected_type"),
+    [
+        ("552.img", b"RIFF\x3c\x00\x00\x00WEBPVP8 " + b"legacy", "image/webp"),
+        ("553.img", b"\x89PNG\r\n\x1a\nlegacy", "image/png"),
+        ("554.img", b"\xff\xd8\xfflegacy", "image/jpeg"),
+    ],
+)
+def test_legacy_img_cache_uses_image_signature(tmp_path, filename, content, expected_type):
+    service = make_service(tmp_path)
+    service.cache_dir.mkdir(parents=True)
+    legacy = service.cache_dir / filename
+    legacy.write_bytes(content)
+
+    assert service.get_cached_poster(int(filename.split(".", 1)[0])) == (
+        str(legacy), expected_type
+    )

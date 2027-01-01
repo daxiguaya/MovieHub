@@ -162,3 +162,43 @@ At the current roughly 3,000-title candidate scale, 100 lookups per day rotates 
 cache in about 30 days, leaving margin inside the 45-day hard TTL. If the eligible
 mapping set grows materially beyond 4,000 entries, increase the daily batch size
 before relying on the same refresh interval.
+
+
+## Published-database comparison baseline and manual quality-gated publication
+
+Since the January 2027 updater change, the authoritative comparison baseline for monthly candidate generation is the latest published Horror/Thriller snapshot pair in `/data/db/theme-charts.sqlite3`. The updater reads both membership sets in read-only mode and requires:
+
+- Both charts have a latest snapshot.
+- Both latest snapshots have the same `snapshot_date`.
+- Each snapshot's declared `member_count` matches the number of distinct stored IMDb IDs and is non-zero.
+
+If any check fails, candidate generation stops. It must not fall back to `last_theme_published_date`, a prior candidate directory, or the initial CSV archive. The candidate report records the database baseline date and counts. This is important after a manual publication, because updater state and archived candidate CSVs may lag behind the live database.
+
+### Manual publication when automatic publication is disabled
+
+Candidate generation itself never publishes. When `theme_charts_auto_publish` is false, generate the dated candidate directory, review both CSVs, `DIFF.md`, `review-report.json`, and the per-title `audit.jsonl`. Then run the same full quality-gated publisher used by the automatic updater:
+
+```sh
+cd /volume1/docker/moviehub
+
+docker compose exec -T moviehub-imdb-updater python - <<'PY'
+from pathlib import Path
+import json
+from scripts.publish_theme_charts import publish_candidates
+
+snapshot_dir = Path(
+    "/data/discovery/theme-chart-candidates/YYYY-MM-DD"
+)
+result = publish_candidates(snapshot_dir, "YYYY-MM-DD")
+print(json.dumps(result, ensure_ascii=False, indent=2))
+
+if not result.get("published"):
+    raise SystemExit("Publication blocked; preserve the artifacts and investigate the quality-gate result.")
+PY
+```
+
+Replace both date placeholders with the exact candidate date. The publisher verifies the report date, SHA-256 checksums, complete and unique per-title audit, report consistency, IMDb and TMDB eligibility, mapping quality ratios, chart sizes, count-change limits, and chart overlap. It imports both charts atomically and verifies that both latest database snapshots have the requested date and expected counts. A blocked or failed publication must not be bypassed by editing the CSV, audit, or report to force acceptance.
+
+The older `scripts.import_theme_charts --approved` path is a legacy direct-import path: it checks the manual approval flag, CSV checksums, and row-level import validation, but it does **not** run the full `publish_candidates()` audit/quality-gate suite. Do not use that importer as a substitute for the quality-gated monthly publication workflow described above. In particular, do not set `approved=true` merely to make a candidate publishable.
+
+A successful publication changes only the separate theme-chart SQLite snapshots. It does not require rebuilding the API/frontend or restarting NPM unless a separately diagnosed runtime issue requires it.

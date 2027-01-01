@@ -436,3 +436,39 @@ def test_previous_snapshot_baseline_requires_both_chart_files(tmp_path):
     (previous / "horror.csv").write_text("imdb_id\ntt0000001\n", encoding="utf-8")
     with pytest.raises(FileNotFoundError, match="Previous published chart baseline"):
         builder._read_previous(previous, "thriller.csv")
+
+
+
+def test_candidate_builder_uses_database_membership_sets_as_previous_baseline(tmp_path, monkeypatch):
+    ratings_path = tmp_path / "ratings.sqlite3"
+    _ratings_db(ratings_path, [
+        ("tt0000001", 8.1, 50000),
+        ("tt0000002", 8.2, 50000),
+    ])
+    basics_path = tmp_path / "title.basics.tsv.gz"
+    _basics_file(basics_path, [
+        ("tt0000001", "movie", "Horror A", "2001", "0", "Horror"),
+        ("tt0000002", "movie", "Thriller B", "2002", "0", "Thriller"),
+    ])
+    resolved = {
+        "tt0000001": (101, {"id": 101, "genre_ids": [27], "title": "Horror A"}),
+        "tt0000002": (102, {"id": 102, "genre_ids": [53], "title": "Thriller B"}),
+    }
+    monkeypatch.setattr(builder, "_resolve_all", lambda *args, **kwargs: (resolved, {
+        "cache_hits": 2, "resolved_via_find": 0, "unmatched_or_ambiguous": 0
+    }))
+    output = tmp_path / "candidates"
+    report = builder.build_candidates(
+        output, "2027-01-01", token="token",
+        ratings_index=ratings_path, basics_path=basics_path,
+        previous_ids={
+            "horror": {"tt0000001", "tt0000009"},
+            "thriller": {"tt0000002"},
+        },
+    )
+
+    assert report["quality"]["horror"]["added_since_previous"] == 0
+    assert report["quality"]["horror"]["removed_since_previous"] == 1
+    assert report["quality"]["thriller"]["added_since_previous"] == 0
+    assert report["quality"]["thriller"]["removed_since_previous"] == 0
+    assert "candidate_count_changed_by_more_than_50_percent" in report["quality"]["horror"]["warnings"]

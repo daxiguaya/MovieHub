@@ -288,7 +288,6 @@ def get_latest_snapshot_members() -> dict[str, Any]:
             )
 
         snapshots: dict[str, tuple[str, int]] = {}
-        members: dict[str, set[str]] = {}
         for slug in CHARTS:
             snapshot = connection.execute(
                 """SELECT snapshot_date, member_count
@@ -299,9 +298,25 @@ def get_latest_snapshot_members() -> dict[str, Any]:
             ).fetchone()
             if snapshot is None:
                 raise RuntimeError(f"No published theme chart snapshot for {slug}")
+            snapshots[slug.split("-", 1)[0]] = (
+                str(snapshot["snapshot_date"]),
+                int(snapshot["member_count"]),
+            )
 
-            snapshot_date = str(snapshot["snapshot_date"])
-            declared_count = int(snapshot["member_count"])
+        dates = {snapshot_date for snapshot_date, _ in snapshots.values()}
+        if len(dates) != 1:
+            raise RuntimeError(
+                "Published Horror/Thriller snapshots are not a matched pair: "
+                + ", ".join(
+                    f"{slug}={snapshot_date}"
+                    for slug, (snapshot_date, _) in snapshots.items()
+                )
+            )
+
+        members: dict[str, set[str]] = {}
+        for slug in CHARTS:
+            key = slug.split("-", 1)[0]
+            snapshot_date, declared_count = snapshots[key]
             ids = {
                 str(row["imdb_id"])
                 for row in connection.execute(
@@ -315,19 +330,8 @@ def get_latest_snapshot_members() -> dict[str, Any]:
                     f"Published theme chart is inconsistent for {slug}: "
                     f"declared={declared_count}, actual={len(ids)}"
                 )
-            key = slug.split("-", 1)[0]
-            snapshots[key] = (snapshot_date, declared_count)
             members[key] = ids
 
-        dates = {snapshot_date for snapshot_date, _ in snapshots.values()}
-        if len(dates) != 1:
-            raise RuntimeError(
-                "Published Horror/Thriller snapshots are not a matched pair: "
-                + ", ".join(
-                    f"{slug}={snapshot_date}"
-                    for slug, (snapshot_date, _) in snapshots.items()
-                )
-            )
         snapshot_date = next(iter(dates))
         return {
             "snapshot_date": snapshot_date,

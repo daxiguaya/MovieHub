@@ -22,6 +22,53 @@ logger = logging.getLogger("moviehub.theme_poster_cache")
 POSTER_CHECK_INTERVAL_SECONDS = 7 * 24 * 60 * 60
 
 
+# Explicit mappings avoid platform-dependent mimetypes databases (notably
+# image/webp on minimal Linux/container images).
+_IMAGE_FORMATS: tuple[tuple[bytes, str, str], ...] = (
+    (b"\xff\xd8\xff", ".jpg", "image/jpeg"),
+    (b"\x89PNG\r\n\x1a\n", ".png", "image/png"),
+    (b"GIF87a", ".gif", "image/gif"),
+    (b"GIF89a", ".gif", "image/gif"),
+    (b"RIFF", ".webp", "image/webp"),
+    (b"BM", ".bmp", "image/bmp"),
+    (b"II*\x00", ".tif", "image/tiff"),
+    (b"MM\x00*", ".tif", "image/tiff"),
+)
+
+
+def _detect_image_format(content: bytes) -> tuple[str, str] | None:
+    """Return a canonical extension and MIME type from common image signatures."""
+    for signature, extension, content_type in _IMAGE_FORMATS:
+        if content.startswith(signature):
+            if content_type == "image/webp" and content[8:12] != b"WEBP":
+                continue
+            return extension, content_type
+    if len(content) >= 12 and content[4:8] == b"ftyp":
+        if content[8:12] in (b"avif", b"avis"):
+            return ".avif", "image/avif"
+    return None
+
+
+def _format_from_content_type(content_type: str) -> tuple[str, str] | None:
+    normalized = content_type.split(";", 1)[0].strip().lower()
+    known = {
+        "image/jpeg": (".jpg", "image/jpeg"),
+        "image/jpg": (".jpg", "image/jpeg"),
+        "image/png": (".png", "image/png"),
+        "image/gif": (".gif", "image/gif"),
+        "image/webp": (".webp", "image/webp"),
+        "image/avif": (".avif", "image/avif"),
+        "image/bmp": (".bmp", "image/bmp"),
+        "image/tiff": (".tif", "image/tiff"),
+    }
+    if normalized in known:
+        return known[normalized]
+    extension = mimetypes.guess_extension(normalized)
+    return (extension, normalized) if extension and normalized.startswith("image/") else None
+
+
+
+
 class ThemePosterCacheService:
     def __init__(self) -> None:
         self.cache_dir = Path(settings.data_dir).expanduser() / "theme-posters"
@@ -50,6 +97,10 @@ class ThemePosterCacheService:
                 continue
             try:
                 if path.is_file() and path.stat().st_size > 0:
+                    with path.open("rb") as handle:
+                        detected = _detect_image_format(handle.read(32))
+                    if detected is not None:
+                        return str(path), detected[1]
                     content_type, _ = mimetypes.guess_type(path.name)
                     return str(path), content_type or "application/octet-stream"
             except OSError:
@@ -119,7 +170,10 @@ class ThemePosterCacheService:
         if not content or not content_type.startswith("image/"):
             raise ValueError("Invalid theme poster payload")
         self._ensure_dir()
-        extension = mimetypes.guess_extension(content_type.split(";", 1)[0]) or ".img"
+        # Prefer the actual image signature over the HTTP header. Some minimal
+        # runtimes lack a WebP MIME database and otherwise produce ".img".
+        image_format = _detect_image_format(content) or _format_from_content_type(content_type)
+        extension = image_format[0] if image_format else ".img"
         destination = self.cache_dir / f"{value}{extension}"
         fd, temp_name = tempfile.mkstemp(prefix=f".{value}-", dir=self.cache_dir)
         try:

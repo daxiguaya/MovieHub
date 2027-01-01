@@ -9,12 +9,17 @@ from fastapi.responses import FileResponse, Response
 
 from app.limiter import limiter
 from app.routers.movies import _download_poster_image
-from app.services.theme_poster_service import theme_poster_cache_service
+from app.services.theme_poster_service import (
+    POSTER_CHECK_INTERVAL_SECONDS,
+    theme_poster_cache_service,
+)
 from app.services import theme_chart_service
 from app.services.tmdb_client import DETAIL_TTL, tmdb_client
 
 router = APIRouter(prefix="/theme-charts", tags=["theme charts"])
 logger = logging.getLogger("moviehub.theme_charts.api")
+
+_poster_refresh_tasks: dict[int, asyncio.Task] = {}
 
 
 @router.get("/{slug}")
@@ -96,10 +101,112 @@ async def get_theme_chart(
         ) from exc
 
 
+async def _refresh_cached_poster(tmdb_id: int) -> None:
+    """Check a cached poster in the background and replace it only on change."""
+    try:
+        current = await asyncio.to_thread(
+            theme_poster_cache_service.get_metadata, tmdb_id
+        )
+        if current is not None:
+            due = int(current["checked_at"]) + POSTER_CHECK_INTERVAL_SECONDS
+            if int(asyncio.get_running_loop().time()) < 0:  # pragma: no cover
+                return
+            # Use wall-clock time because checked_at is persisted across restarts.
+            import time
+            if int(time.time()) < due:
+                return
+
+        detail = await tmdb_client.get_json(
+            f"/movie/{tmdb_id}",
+            {"language": "zh-CN", "append_to_response": "credits,external_ids"},
+            DETAIL_TTL,
+        )
+        if not isinstance(detail, dict) or detail.get("id") != tmdb_id:
+            return
+
+        new_path = detail.get("poster_path")
+        if new_path is not None and (
+            not isinstance(new_path, str)
+            or not new_path.startswith("/")
+            or new_path.startswith("//")
+            or ".." in new_path
+        ):
+            logger.warning("TMDB returned an invalid poster path for %s", tmdb_id)
+            return
+
+        old_path = current.get("poster_path") if current else None
+        if current is not None and old_path == new_path:
+            await asyncio.to_thread(
+                theme_poster_cache_service.mark_checked, tmdb_id, new_path
+            )
+            await asyncio.to_thread(
+                theme_chart_service.save_movie_detail, tmdb_id, detail, "zh-CN"
+            )
+            return
+
+        if new_path is None:
+            # Keep the existing image if TMDB temporarily has no poster.
+            await asyncio.to_thread(
+                theme_poster_cache_service.mark_checked, tmdb_id, None
+            )
+            return
+
+        downloaded = await _download_poster_image(
+            "https://image.tmdb.org/t/p/w342" + new_path
+        )
+        if downloaded is None:
+            # Avoid retrying on every image request; keep serving the old image.
+            await asyncio.to_thread(
+                theme_poster_cache_service.mark_checked, tmdb_id, old_path
+            )
+            logger.info("Theme poster refresh download failed for TMDB %s", tmdb_id)
+            return
+
+        content, content_type = downloaded
+        await asyncio.to_thread(
+            theme_poster_cache_service.save_poster,
+            tmdb_id,
+            content,
+            content_type,
+            new_path,
+        )
+        await asyncio.to_thread(
+            theme_chart_service.save_movie_detail, tmdb_id, detail, "zh-CN"
+        )
+        logger.info("Updated changed theme poster for TMDB %s", tmdb_id)
+    except Exception as exc:
+        logger.info(
+            "Background theme poster check failed for TMDB %s: %s",
+            tmdb_id, type(exc).__name__,
+        )
+
+
+def _schedule_poster_refresh(tmdb_id: int) -> None:
+    """Start at most one background refresh task per poster in this process."""
+    existing = _poster_refresh_tasks.get(tmdb_id)
+    if existing is not None and not existing.done():
+        return
+    task = asyncio.create_task(_refresh_cached_poster(tmdb_id))
+    _poster_refresh_tasks[tmdb_id] = task
+
+    def _finished(completed: asyncio.Task, poster_id: int = tmdb_id) -> None:
+        if _poster_refresh_tasks.get(poster_id) is completed:
+            _poster_refresh_tasks.pop(poster_id, None)
+        if not completed.cancelled():
+            error = completed.exception()
+            if error is not None:
+                logger.warning(
+                    "Background theme poster task failed for TMDB %s: %s",
+                    poster_id, type(error).__name__,
+                )
+
+    task.add_done_callback(_finished)
+
+
 @router.get("/{tmdb_id:int}/poster", response_model=None)
 @limiter.limit("60/minute")
 async def get_theme_chart_poster(request: Request, tmdb_id: int):
-    """Serve a locally cached poster for a current theme-chart member."""
+    """Serve a local poster immediately and refresh stale artwork asynchronously."""
     if tmdb_id < 1:
         raise HTTPException(status_code=404, detail="Poster not found")
 
@@ -107,6 +214,11 @@ async def get_theme_chart_poster(request: Request, tmdb_id: int):
         theme_poster_cache_service.get_cached_poster, tmdb_id
     )
     if cached:
+        needs_check = await asyncio.to_thread(
+            theme_poster_cache_service.needs_refresh_check, tmdb_id
+        )
+        if needs_check:
+            _schedule_poster_refresh(tmdb_id)
         path, content_type = cached
         return FileResponse(
             path=path,
@@ -123,10 +235,14 @@ async def get_theme_chart_poster(request: Request, tmdb_id: int):
     )
     metadata = detail.get("payload") if detail else None
     poster_path = metadata.get("poster_path") if isinstance(metadata, dict) else None
-    if not isinstance(poster_path, str) or not poster_path.startswith("/"):
+    if (
+        not isinstance(poster_path, str)
+        or not poster_path.startswith("/")
+        or poster_path.startswith("//")
+        or ".." in poster_path
+    ):
         raise HTTPException(status_code=404, detail="Poster not available")
 
-    # The URL host and size are fixed; only a validated TMDB poster path is used.
     downloaded = await _download_poster_image(
         "https://image.tmdb.org/t/p/w342" + poster_path
     )
@@ -136,7 +252,11 @@ async def get_theme_chart_poster(request: Request, tmdb_id: int):
     content, content_type = downloaded
     try:
         path = await asyncio.to_thread(
-            theme_poster_cache_service.save_poster, tmdb_id, content, content_type
+            theme_poster_cache_service.save_poster,
+            tmdb_id,
+            content,
+            content_type,
+            poster_path,
         )
     except (OSError, ValueError):
         logger.exception("Unable to save theme poster for TMDB %s", tmdb_id)
